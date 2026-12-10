@@ -588,10 +588,14 @@ const kHorizontalDragDevices = <PointerDeviceKind>{
 /// row and the page at once. The desktop threshold is
 /// Breakpoints.medium (600), the shell's mobile/desktop split.
 class HScrollRow extends StatefulWidget {
-  const HScrollRow({super.key, required this.children, this.spacing = 8});
+  const HScrollRow({super.key, required this.children, this.spacing = 8, this.scrollHint});
 
   final List<Widget> children;
   final double spacing;
+
+  /// Optional persistent cue for touch users when more content is
+  /// available off-screen. Hidden automatically when the row fits.
+  final String? scrollHint;
 
   @override
   State<HScrollRow> createState() => _HScrollRowState();
@@ -709,15 +713,45 @@ class _HScrollRowState extends State<HScrollRow> {
             ),
           ),
         );
-        if (!isDesktop) return row;
-        return MouseRegion(
-          onEnter: (_) => setState(() => _hover = true),
-          onExit: (_) => setState(() => _hover = false),
-          child: Stack(children: [
-            row,
-            if (_canLeft) _edgeArrow(true),
-            if (_canRight) _edgeArrow(false),
-          ]),
+        final scrollableRow = !isDesktop
+            ? row
+            : MouseRegion(
+                onEnter: (_) => setState(() => _hover = true),
+                onExit: (_) => setState(() => _hover = false),
+                child: Stack(children: [
+                  row,
+                  if (_canLeft) _edgeArrow(true),
+                  if (_canRight) _edgeArrow(false),
+                ]),
+              );
+        if (widget.scrollHint == null) return scrollableRow;
+        return Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            scrollableRow,
+            if (_canLeft || _canRight)
+              Padding(
+                padding: const EdgeInsets.only(top: 2),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.swipe,
+                      size: 16,
+                      color: Theme.of(context).colorScheme.onSurfaceVariant,
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      widget.scrollHint!,
+                      style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                            color: Theme.of(context).colorScheme.onSurfaceVariant,
+                          ),
+                    ),
+                  ],
+                ),
+              ),
+          ],
         );
       },
     );

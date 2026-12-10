@@ -22,7 +22,11 @@ String userTypeLabel(String type) => switch (type) {
 
 String userStatusLabel(String type, String status) {
   final verb = switch (type) { 'book' => '读', 'music' => '听', _ => '看' };
-  return switch (status) { 'mark' => '想$verb', 'doing' => '在$verb', _ => '$verb过' };
+  return switch (status) {
+    'mark' => '想$verb',
+    'doing' => '在$verb',
+    _ => '$verb过'
+  };
 }
 
 /// One cached page of interests for a (type, status) pair.
@@ -188,12 +192,12 @@ class _UserPageState extends State<UserPage> {
     );
   }
 
-  Future<void> _showSwitchUserDialog() async {
+  Future<void> _showViewUserDialog() async {
     _bindController.text = _userId ?? '';
     final id = await showDialog<String>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('切换用户'),
+        title: const Text('查看其他用户'),
         content: TextField(
           controller: _bindController,
           autofocus: true,
@@ -210,12 +214,12 @@ class _UserPageState extends State<UserPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(_bindController.text),
-            child: const Text('绑定'),
+            child: const Text('查看'),
           ),
         ],
       ),
     );
-    if (id != null) _viewUser(id, bind: true);
+    if (id != null) _viewUser(id);
   }
 
   void _selectType(String type) {
@@ -254,9 +258,11 @@ class _UserPageState extends State<UserPage> {
           children: [
             const Icon(Icons.person_outline, size: 48),
             const SizedBox(height: 12),
-            const Text('我的公开收藏', style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
+            const Text('我的公开收藏',
+                style: TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
             const SizedBox(height: 8),
-            const Text('访客模式不能登录。在豆瓣个人主页地址 douban.com/people/<ID>/ 里找到你的 id，绑定后每次打开直接看到自己的收藏；只能查看公开收藏。'),
+            const Text(
+                '访客模式不能登录。在豆瓣个人主页地址 douban.com/people/<ID>/ 里找到你的 id，绑定后每次打开直接看到自己的收藏；只能查看公开收藏。'),
             const SizedBox(height: 16),
             Row(
               children: [
@@ -265,7 +271,8 @@ class _UserPageState extends State<UserPage> {
                     controller: _bindController,
                     decoration: const InputDecoration(
                       hintText: '输入公开用户 id，例如 2870956',
-                      border: OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(999))),
+                      border: OutlineInputBorder(
+                          borderRadius: BorderRadius.all(Radius.circular(999))),
                     ),
                     onSubmitted: (value) => _viewUser(value, bind: true),
                   ),
@@ -296,7 +303,8 @@ class _UserPageState extends State<UserPage> {
           children: [
             Row(
               children: [
-                const Text('最近查看', style: TextStyle(fontWeight: FontWeight.bold)),
+                const Text('最近查看',
+                    style: TextStyle(fontWeight: FontWeight.bold)),
                 const Spacer(),
                 TextButton(
                   onPressed: () => LocalLists.instance.clearRecentUsers(),
@@ -308,10 +316,14 @@ class _UserPageState extends State<UserPage> {
               ListTile(
                 contentPadding: EdgeInsets.zero,
                 leading: CircleAvatar(
-                  backgroundImage: u.avatar != null ? doubanImageProvider(u.avatar!) : null,
-                  child: u.avatar == null ? Text(u.name.isEmpty ? '?' : u.name[0]) : null,
+                  backgroundImage:
+                      u.avatar != null ? doubanImageProvider(u.avatar!) : null,
+                  child: u.avatar == null
+                      ? Text(u.name.isEmpty ? '?' : u.name[0])
+                      : null,
                 ),
-                title: Text(u.name, maxLines: 1, overflow: TextOverflow.ellipsis),
+                title:
+                    Text(u.name, maxLines: 1, overflow: TextOverflow.ellipsis),
                 subtitle: Text('@${u.id}'),
                 onTap: () => _viewUser(u.id),
               ),
@@ -321,7 +333,7 @@ class _UserPageState extends State<UserPage> {
     );
   }
 
-  /// Avatar, name, @id, 粉丝/关注， and a switch button. Loading
+  /// Avatar, name, @id, 粉丝/关注, and a view-another-user button. Loading
   /// shows a thin progress bar; a failed profile shows nothing here
   /// — the error state lives in the content area.
   Widget _profileHeader() {
@@ -338,8 +350,12 @@ class _UserPageState extends State<UserPage> {
       children: [
         CircleAvatar(
           radius: 28,
-          backgroundImage: profile.avatar != null ? doubanImageProvider(profile.avatar!) : null,
-          child: profile.avatar == null ? Text(profile.name.isEmpty ? '?' : profile.name[0]) : null,
+          backgroundImage: profile.avatar != null
+              ? doubanImageProvider(profile.avatar!)
+              : null,
+          child: profile.avatar == null
+              ? Text(profile.name.isEmpty ? '?' : profile.name[0])
+              : null,
         ),
         const SizedBox(width: 12),
         Expanded(
@@ -349,17 +365,23 @@ class _UserPageState extends State<UserPage> {
               Row(
                 children: [
                   Expanded(
-                    child: Text(profile.name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+                    child: Text(profile.name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.bold)),
                   ),
                   OutlinedButton(
-                    onPressed: _showSwitchUserDialog,
-                    child: const Text('切换'),
+                    onPressed: _showViewUserDialog,
+                    child: const Text('查看其他用户'),
                   ),
                 ],
               ),
-              Text('@${profile.id}', style: Theme.of(context).textTheme.bodySmall),
+              Text('@${profile.id}',
+                  style: Theme.of(context).textTheme.bodySmall),
               const SizedBox(height: 2),
-              Text('粉丝 ${profile.followersCount} · 关注 ${profile.followingCount}', style: Theme.of(context).textTheme.bodySmall),
+              Text(
+                  '粉丝 ${profile.followersCount} · 关注 ${profile.followingCount}',
+                  style: Theme.of(context).textTheme.bodySmall),
             ],
           ),
         ),
@@ -405,7 +427,8 @@ class _UserPageState extends State<UserPage> {
       return _errorContent('加载收藏失败：$_interestsError', () => _loadInterests());
     }
     if (page.items.isEmpty) {
-      return EmptyState(message: '该用户没有公开的${userStatusLabel(_type, _status)}条目');
+      return EmptyState(
+          message: '该用户没有公开的${userStatusLabel(_type, _status)}条目');
     }
     return listBuilder();
   }
@@ -451,21 +474,29 @@ class _UserPageState extends State<UserPage> {
         if (page.loading && page.items.isNotEmpty)
           const SliverToBoxAdapter(child: LinearProgressIndicator()),
         if (_profileError != null && _profile == null)
-          SliverFillRemaining(child: _errorContent('加载失败：$_profileError', _retryAll))
+          SliverFillRemaining(
+              child: _errorContent('加载失败：$_profileError', _retryAll))
         else if (page.loading && page.items.isEmpty)
           const SliverFillRemaining(child: LoadingList())
         else if (page.items.isEmpty && _interestsError != null)
-          SliverFillRemaining(child: _errorContent('加载收藏失败：$_interestsError', () => _loadInterests()))
+          SliverFillRemaining(
+              child: _errorContent(
+                  '加载收藏失败：$_interestsError', () => _loadInterests()))
         else if (page.items.isEmpty)
-          SliverFillRemaining(child: EmptyState(message: '该用户没有公开的${userStatusLabel(_type, _status)}条目'))
+          SliverFillRemaining(
+              child: EmptyState(
+                  message: '该用户没有公开的${userStatusLabel(_type, _status)}条目'))
         else
           SliverList.builder(
             itemCount: page.items.length + 1,
             itemBuilder: (_, i) {
               if (i >= page.items.length) {
                 return LoadMoreFooter(
-                  countText: page.total > 0 ? '已加载 ${page.items.length} / ${page.total}' : null,
-                  canLoadMore: () => !page.loading && page.items.length < page.total,
+                  countText: page.total > 0
+                      ? '已加载 ${page.items.length} / ${page.total}'
+                      : null,
+                  canLoadMore: () =>
+                      !page.loading && page.items.length < page.total,
                   onLoadMore: () => _loadInterests(),
                 );
               }
@@ -540,7 +571,9 @@ class _UserPageState extends State<UserPage> {
           child: Row(
             children: [
               Text(
-                page.total > 0 ? '已加载 ${page.items.length} / ${page.total}' : '收藏',
+                page.total > 0
+                    ? '已加载 ${page.items.length} / ${page.total}'
+                    : '收藏',
                 style: const TextStyle(fontWeight: FontWeight.bold),
               ),
               const Spacer(),
@@ -551,15 +584,18 @@ class _UserPageState extends State<UserPage> {
                 ],
                 selected: {_listView},
                 showSelectedIcon: false,
-                onSelectionChanged: (selection) => setState(() => _listView = selection.first),
+                onSelectionChanged: (selection) =>
+                    setState(() => _listView = selection.first),
               ),
             ],
           ),
         ),
-        if (page.loading && page.items.isNotEmpty) const LinearProgressIndicator(),
+        if (page.loading && page.items.isNotEmpty)
+          const LinearProgressIndicator(),
         Expanded(
           child: _contentState(
-            listBuilder: () => _listView ? _desktopList(page) : _desktopGrid(page),
+            listBuilder: () =>
+                _listView ? _desktopList(page) : _desktopGrid(page),
           ),
         ),
       ],
@@ -572,7 +608,9 @@ class _UserPageState extends State<UserPage> {
       itemBuilder: (_, i) {
         if (i >= page.items.length) {
           return LoadMoreFooter(
-            countText: page.total > 0 ? '已加载 ${page.items.length} / ${page.total}' : null,
+            countText: page.total > 0
+                ? '已加载 ${page.items.length} / ${page.total}'
+                : null,
             canLoadMore: () => !page.loading && page.items.length < page.total,
             onLoadMore: () => _loadInterests(),
           );
@@ -583,29 +621,34 @@ class _UserPageState extends State<UserPage> {
   }
 
   Widget _desktopGrid(_InterestPage page) {
-    // Same poster-grid rule as Browse: row capped at 1440, columns
-    // from a ~240 poster width, measured on the grid's own width
-    // (it sits beside the 320 sidebar, so the window width would
-    // over-count columns).
+    // Use the shared ~240px poster spec, measured on this grid's
+    // own width (it sits beside the 320px sidebar).
     return LayoutBuilder(
       builder: (context, constraints) {
-        final contentWidth = constraints.maxWidth > Breakpoints.gridMaxWidth ? Breakpoints.gridMaxWidth : constraints.maxWidth;
+        final contentWidth = constraints.maxWidth > Breakpoints.gridMaxWidth
+            ? Breakpoints.gridMaxWidth
+            : constraints.maxWidth;
+        final scale = MediaQuery.textScalerOf(context).scale(14) / 14;
+        final spec = PosterGridSpec.fit(contentWidth - 48, scale);
         return CenteredWidth(
           maxWidth: Breakpoints.gridMaxWidth,
           child: GridView.builder(
             padding: const EdgeInsets.all(24),
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: Breakpoints.posterColumns(contentWidth),
-              mainAxisSpacing: 16,
-              crossAxisSpacing: 16,
-              childAspectRatio: 0.68,
+              crossAxisCount: spec.columns,
+              mainAxisSpacing: PosterGridSpec.gap,
+              crossAxisSpacing: PosterGridSpec.gap,
+              mainAxisExtent: spec.cellHeight,
             ),
             itemCount: page.items.length + 1,
             itemBuilder: (_, i) {
               if (i >= page.items.length) {
                 return LoadMoreFooter(
-                  countText: page.total > 0 ? '已加载 ${page.items.length} / ${page.total}' : null,
-                  canLoadMore: () => !page.loading && page.items.length < page.total,
+                  countText: page.total > 0
+                      ? '已加载 ${page.items.length} / ${page.total}'
+                      : null,
+                  canLoadMore: () =>
+                      !page.loading && page.items.length < page.total,
                   onLoadMore: () => _loadInterests(),
                 );
               }
@@ -623,8 +666,11 @@ class _UserPageState extends State<UserPage> {
   /// One interest row: cover, title, the user's own rating and date,
   /// and their comment (up to 2 lines). The plan's mobile mockup.
   Widget _interestRow(Interest interest) {
-    final date = interest.createTime.length > 10 ? interest.createTime.substring(0, 10) : interest.createTime;
-    final pic = subjectImageUrl(interest.subject, SettingsStore.instance.imageQuality);
+    final date = interest.createTime.length > 10
+        ? interest.createTime.substring(0, 10)
+        : interest.createTime;
+    final pic =
+        subjectImageUrl(interest.subject, SettingsStore.instance.imageQuality);
     return Column(
       children: [
         InkWell(
@@ -637,14 +683,24 @@ class _UserPageState extends State<UserPage> {
                 ClipRRect(
                   borderRadius: BorderRadius.circular(6),
                   child: pic == null || pic.isEmpty
-                      ? Container(width: 56, height: 80, color: Theme.of(context).colorScheme.surfaceContainerHighest)
+                      ? Container(
+                          width: 56,
+                          height: 80,
+                          color: Theme.of(context)
+                              .colorScheme
+                              .surfaceContainerHighest)
                       : CachedNetworkImage(
                           imageUrl: pic,
                           httpHeaders: doubanImageHeaders,
                           width: 56,
                           height: 80,
                           fit: BoxFit.cover,
-                          errorWidget: (context, url, error) => Container(width: 56, height: 80, color: Theme.of(context).colorScheme.surfaceContainerHighest),
+                          errorWidget: (context, url, error) => Container(
+                              width: 56,
+                              height: 80,
+                              color: Theme.of(context)
+                                  .colorScheme
+                                  .surfaceContainerHighest),
                         ),
                 ),
                 const SizedBox(width: 12),
@@ -652,18 +708,29 @@ class _UserPageState extends State<UserPage> {
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
-                      Text(interest.subject.title, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.bold)),
+                      Text(interest.subject.title,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: const TextStyle(fontWeight: FontWeight.bold)),
                       const SizedBox(height: 4),
                       Row(
                         children: [
-                          if (interest.rating != null) RatingText(rating: interest.rating!, community: false),
-                          if (interest.rating != null && date.isNotEmpty) const SizedBox(width: 8),
-                          if (date.isNotEmpty) Text(date, style: Theme.of(context).textTheme.bodySmall),
+                          if (interest.rating != null)
+                            RatingText(
+                                rating: interest.rating!, community: false),
+                          if (interest.rating != null && date.isNotEmpty)
+                            const SizedBox(width: 8),
+                          if (date.isNotEmpty)
+                            Text(date,
+                                style: Theme.of(context).textTheme.bodySmall),
                         ],
                       ),
                       if (interest.comment.isNotEmpty) ...[
                         const SizedBox(height: 4),
-                        Text(interest.comment, maxLines: 2, overflow: TextOverflow.ellipsis, style: Theme.of(context).textTheme.bodySmall),
+                        Text(interest.comment,
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: Theme.of(context).textTheme.bodySmall),
                       ],
                     ],
                   ),
@@ -692,10 +759,12 @@ class _StickyHeaderDelegate extends SliverPersistentHeaderDelegate {
   double get maxExtent => 56;
 
   @override
-  Widget build(BuildContext context, double shrinkOffset, bool overlapsContent) {
+  Widget build(
+      BuildContext context, double shrinkOffset, bool overlapsContent) {
     return SizedBox(height: 56, child: child);
   }
 
   @override
-  bool shouldRebuild(_StickyHeaderDelegate oldDelegate) => oldDelegate.child != child;
+  bool shouldRebuild(_StickyHeaderDelegate oldDelegate) =>
+      oldDelegate.child != child;
 }

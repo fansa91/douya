@@ -1,6 +1,5 @@
 import 'package:flutter/material.dart';
 
-import 'breakpoints.dart';
 import '../data/repository.dart';
 import '../models/models.dart';
 import 'subject_page.dart';
@@ -36,6 +35,10 @@ class FacetedView extends StatefulWidget {
 }
 
 class _FacetedViewState extends State<FacetedView> {
+  // A horizontal strip is useful only once the page has enough room
+  // for the filter controls. Phones and narrow tablets use the sheet.
+  static const double _horizontalFiltersMinWidth = 900;
+
   List<TagGroup> _groups = const [];
   List<TagSort> _sorts = const [];
   final _selected = <String, String>{};
@@ -157,10 +160,11 @@ class _FacetedViewState extends State<FacetedView> {
   }
 
   /// Wide layout: the sort + dimension dropdown chips and the
-  /// playable switch in one horizontal row (HScrollRow gives it mouse
-  /// drag, scrollbar and arrows on desktop).
+  /// playable switch in one horizontal row. HScrollRow provides the
+  /// scroll hint on touch devices and its desktop drag/arrow affordances.
   Widget _horizontalFilters() {
     return HScrollRow(
+      scrollHint: '左右滑动查看更多筛选项',
       children: [
         _dropdownChip(
           '排序',
@@ -218,19 +222,20 @@ class _FacetedViewState extends State<FacetedView> {
   Widget build(BuildContext context) {
     return Column(
       children: [
-        // Narrow content (<600, the shell's mobile split) gets the
-        // bottom-sheet filter UI; wider content keeps the horizontal
-        // dropdown-chip row. Measured on this view's own width, not
-        // the window, because the shell rail takes 72/240 off it.
+        // Phones and tablets below 900px get the bottom-sheet filter
+        // UI; wider content keeps the horizontal dropdown-chip row.
+        // Measure this view's own width, not the window, because the
+        // shell rail takes 72/240px off it.
         LayoutBuilder(
           builder: (context, constraints) {
-            final compact = Breakpoints.of(constraints.maxWidth) == WindowSize.compact;
+            final useFilterSheet =
+                constraints.maxWidth < _horizontalFiltersMinWidth;
             return Padding(
               padding: const EdgeInsets.fromLTRB(16, 8, 16, 4),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  if (compact) _compactFilters() else _horizontalFilters(),
+                  if (useFilterSheet) _compactFilters() else _horizontalFilters(),
                   Text(
                     '注：筛选结果可能混有电影与剧集形式，形式维度暂不支持单选。',
                     style: TextStyle(fontSize: 12, color: Theme.of(context).colorScheme.onSurfaceVariant),
@@ -295,25 +300,31 @@ class _FacetedViewState extends State<FacetedView> {
     );
   }
 
-  /// Narrow layout: one row with the filter button (badged with the
-  /// number of active conditions), the playable switch, and the
-  /// selected conditions as deletable chips underneath. The five
-  /// dropdowns move into a bottom sheet instead of crowding this row.
+  /// Phone/tablet layout: the filter button and playable switch wrap
+  /// as needed, with selected conditions as deletable chips below.
+  /// The dropdowns move into a bottom sheet instead of crowding the page.
   Widget _compactFilters() {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Row(
+        Wrap(
+          spacing: 12,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             _filterButton(),
-            const Spacer(),
-            const Text('仅看可播放', style: TextStyle(fontWeight: FontWeight.bold)),
-            Switch(
-              value: _playable,
-              onChanged: (value) {
-                setState(() => _playable = value);
-                _search(reset: true);
-              },
+            Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                const Text('仅看可播放', style: TextStyle(fontWeight: FontWeight.bold)),
+                Switch(
+                  value: _playable,
+                  onChanged: (value) {
+                    setState(() => _playable = value);
+                    _search(reset: true);
+                  },
+                ),
+              ],
             ),
           ],
         ),

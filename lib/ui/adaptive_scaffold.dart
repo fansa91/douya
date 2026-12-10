@@ -131,7 +131,10 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
         if (isMobile) {
           return Scaffold(
             appBar: AppBar(
-              title: const Text('douya · 访客'),
+              title: Text(
+                _labels[_index],
+                key: const ValueKey('adaptiveScaffoldMobilePageTitle'),
+              ),
               actions: [
                 IconButton(icon: const Icon(Icons.search), onPressed: _openSearch),
                 IconButton(icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
@@ -183,6 +186,12 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
                       padding: const EdgeInsets.all(16),
                       child: Row(
                         children: [
+                          Text(
+                            _labels[_index],
+                            key: const ValueKey('adaptiveScaffoldDesktopPageTitle'),
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(width: 24),
                           Expanded(
                             child: ConstrainedBox(
                               constraints: const BoxConstraints(maxWidth: 640),

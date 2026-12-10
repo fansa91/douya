@@ -31,7 +31,8 @@ class SearchPage extends StatefulWidget {
   State<SearchPage> createState() => _SearchPageState();
 }
 
-class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateMixin {
+class _SearchPageState extends State<SearchPage>
+    with SingleTickerProviderStateMixin {
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   late final _tabController = TabController(length: 4, vsync: this);
@@ -56,6 +57,7 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
   bool _loadingMore = false;
   bool _loading = false;
   bool _tabLoaded = false;
+  int _requestId = 0;
   List<SearchContentItem> _contents = const [];
   SearchGroupResult? _groupsResult;
   List<SearchUser> _users = const [];
@@ -113,7 +115,8 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
     } else if (link is SubjectLink) {
       Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (context) => SubjectPage(repository: widget.repository, type: link.type, id: link.id),
+          builder: (context) => SubjectPage(
+              repository: widget.repository, type: link.type, id: link.id),
         ),
       );
     }
@@ -121,7 +124,9 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
 
   void _onScroll() {
     if (_tab != 0 || _submitted == null || _loadingMore) return;
-    if (_subjectsResult == null || _subjects.length >= _subjectsResult!.total) return;
+    if (_subjectsResult == null || _subjects.length >= _subjectsResult!.total) {
+      return;
+    }
     if (_scrollController.position.pixels <
         _scrollController.position.maxScrollExtent - 200) {
       return;
@@ -178,39 +183,59 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
   Future<void> _loadTab(int tab) async {
     final query = _submitted;
     if (query == null) return;
+    final requestId = ++_requestId;
     if (_tabController.index != tab) _tabController.index = tab;
     setState(() {
       _tab = tab;
       _loading = true;
+      _loadingMore = false;
+      _tabLoaded = false;
       _error = null;
     });
     try {
       switch (tab) {
         case 0:
-          await _loadSubjectsPage();
+          await _loadSubjectsPage(requestId: requestId);
         case 1:
           final items = await widget.repository.fetchSearchContent(query);
-          if (mounted) setState(() => _contents = items);
+          if (mounted && requestId == _requestId) {
+            setState(() => _contents = items);
+          }
         case 2:
           final result = await widget.repository.fetchSearchGroups(query);
-          if (mounted) setState(() => _groupsResult = result);
+          if (mounted && requestId == _requestId) {
+            setState(() => _groupsResult = result);
+          }
         case 3:
           final users = await widget.repository.fetchSearchUsers(query);
-          if (mounted) setState(() => _users = users);
+          if (mounted && requestId == _requestId) {
+            setState(() => _users = users);
+          }
       }
-      if (mounted) setState(() => _tabLoaded = true);
+      if (mounted && requestId == _requestId && tab != 0) {
+        setState(() => _tabLoaded = true);
+      }
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted && requestId == _requestId) setState(() => _error = '$e');
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && requestId == _requestId) setState(() => _loading = false);
     }
   }
 
-  Future<void> _loadSubjectsPage({bool append = false}) async {
+  Future<void> _loadSubjectsPage({bool append = false, int? requestId}) async {
     final query = _submitted;
     if (query == null) return;
+    final loadId = requestId ?? ++_requestId;
     final start = append ? _subjectsStart : 0;
-    if (append) setState(() => _loadingMore = true);
+    setState(() {
+      if (append) {
+        _loadingMore = true;
+      } else {
+        _loading = true;
+        _tabLoaded = false;
+        _error = null;
+      }
+    });
     try {
       final result = await widget.repository.fetchSearchSubjects(
         query,
@@ -218,20 +243,31 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
         start: start,
         count: 20,
       );
-      if (!mounted) return;
+      if (!mounted || loadId != _requestId) return;
       setState(() {
         // A type-filtered response carries types: [], so keep the
         // previous type chips instead of dropping them.
-        final types = result.types.isNotEmpty ? result.types : (_subjectsResult?.types ?? result.types);
-        _subjectsResult = SearchSubjectsResult(types: types, items: result.items, total: result.total);
+        final types = result.types.isNotEmpty
+            ? result.types
+            : (_subjectsResult?.types ?? result.types);
+        _subjectsResult = SearchSubjectsResult(
+            types: types, items: result.items, total: result.total);
         _subjects = append ? [..._subjects, ...result.items] : result.items;
         _subjectsStart = start + result.items.length;
-        _tabLoaded = true;
+        if (!append) _tabLoaded = true;
       });
     } catch (e) {
-      if (mounted) setState(() => _error = '$e');
+      if (mounted && loadId == _requestId) setState(() => _error = '$e');
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && loadId == _requestId) {
+        setState(() {
+          if (append) {
+            _loadingMore = false;
+          } else {
+            _loading = false;
+          }
+        });
+      }
     }
   }
 
@@ -241,19 +277,54 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
       _selectedType = type;
       _subjects = const [];
       _subjectsStart = 0;
+      _tabLoaded = false;
     });
     _loadSubjectsPage();
+  }
+
+  bool get _hasCurrentTabResults => switch (_tab) {
+        0 => _subjects.isNotEmpty,
+        1 => _contents.isNotEmpty,
+        2 => _groupsResult != null,
+        _ => _users.isNotEmpty,
+      };
+
+  Future<void> _retryCurrentTab() async {
+    final result = _subjectsResult;
+    if (_tab == 0 &&
+        _subjects.isNotEmpty &&
+        result != null &&
+        _subjects.length < result.total) {
+      await _loadSubjectsPage(append: true);
+    } else {
+      await _loadTab(_tab);
+    }
+  }
+
+  Widget _tabContent(Widget content, {required bool hasResults}) {
+    if (!hasResults && _loading) return const LoadingList();
+    if (!hasResults && _error != null) {
+      return RetryState(
+        message: '搜索失败，请检查网络后重试。',
+        onRetry: _retryCurrentTab,
+      );
+    }
+    if (!hasResults && !_tabLoaded) return const LoadingList();
+    return content;
   }
 
   void _openSubject(Subject subject) {
     Navigator.of(context).push(
       MaterialPageRoute(
-        builder: (_) => SubjectPage(repository: widget.repository, type: subject.type, id: subject.id),
+        builder: (_) => SubjectPage(
+            repository: widget.repository, type: subject.type, id: subject.id),
       ),
     );
   }
 
-  Widget _chipSection(String title, List<String> items, void Function(String) onTap, {Widget? trailing}) {
+  Widget _chipSection(
+      String title, List<String> items, void Function(String) onTap,
+      {Widget? trailing}) {
     if (items.isEmpty) return const SizedBox.shrink();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -262,7 +333,9 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
           padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
           child: Row(
             children: [
-              Expanded(child: Text(title, style: const TextStyle(fontWeight: FontWeight.bold))),
+              Expanded(
+                  child: Text(title,
+                      style: const TextStyle(fontWeight: FontWeight.bold))),
               if (trailing != null) trailing,
             ],
           ),
@@ -287,8 +360,10 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
   /// in two columns. The trend flag is not rendered: its meaning is
   /// unverified (see HotSearchBoardItem).
   Widget _boardSection() {
-    final compact = Breakpoints.of(MediaQuery.sizeOf(context).width) == WindowSize.compact;
-    final shown = compact && !_boardExpanded && _board.length > 10 ? 10 : _board.length;
+    final compact =
+        Breakpoints.of(MediaQuery.sizeOf(context).width) == WindowSize.compact;
+    final shown =
+        compact && !_boardExpanded && _board.length > 10 ? 10 : _board.length;
     final rows = [for (var i = 0; i < shown; i++) _boardRow(_board[i], i + 1)];
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -303,8 +378,12 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Expanded(child: Column(children: rows.sublist(0, (rows.length + 1) ~/ 2))),
-              Expanded(child: Column(children: rows.sublist((rows.length + 1) ~/ 2))),
+              Expanded(
+                  child: Column(
+                      children: rows.sublist(0, (rows.length + 1) ~/ 2))),
+              Expanded(
+                  child:
+                      Column(children: rows.sublist((rows.length + 1) ~/ 2))),
             ],
           ),
         if (compact && !_boardExpanded && _board.length > 10)
@@ -333,11 +412,14 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
                 '$rank',
                 style: TextStyle(
                   fontWeight: top3 ? FontWeight.bold : FontWeight.normal,
-                  color: top3 ? colorScheme.primary : colorScheme.onSurfaceVariant,
+                  color:
+                      top3 ? colorScheme.primary : colorScheme.onSurfaceVariant,
                 ),
               ),
             ),
-            Expanded(child: Text(item.name, maxLines: 1, overflow: TextOverflow.ellipsis)),
+            Expanded(
+                child: Text(item.name,
+                    maxLines: 1, overflow: TextOverflow.ellipsis)),
             const SizedBox(width: 8),
             Text(item.scoreLabel, style: Theme.of(context).textTheme.bodySmall),
           ],
@@ -351,50 +433,68 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
     return AnimatedBuilder(
       animation: settings,
       builder: (context, _) {
-        final currentHistory = settings.searchHistoryEnabled ? settings.searchHistory : const <String>[];
+        final currentHistory = settings.searchHistoryEnabled
+            ? settings.searchHistory
+            : const <String>[];
         return CenteredWidth(
           child: ListView(
             children: [
               if (_board.isNotEmpty) _boardSection(),
               if (_boardLoaded && _board.isEmpty && _hots.isNotEmpty)
-                _chipSection('热搜', _hots.map((s) => s.title).where((t) => t.isNotEmpty).toList(), (title) {
+                _chipSection(
+                    '热搜',
+                    _hots
+                        .map((s) => s.title)
+                        .where((t) => t.isNotEmpty)
+                        .toList(), (title) {
                   _controller.text = title;
                   _submit(title);
                 }),
-              if (_boardLoaded && _hotsLoaded && _board.isEmpty && _hots.isEmpty)
+              if (_boardLoaded &&
+                  _hotsLoaded &&
+                  _board.isEmpty &&
+                  _hots.isEmpty)
                 const Padding(
                   padding: EdgeInsets.all(16),
                   child: Text('热搜暂不可用，输入关键词仍可搜索。'),
                 ),
-            _chipSection(
-              '搜索历史',
-              currentHistory,
-              (text) {
-                _controller.text = text;
-                _submit(text);
-              },
-              trailing: currentHistory.isEmpty
-                  ? null
-                  : IconButton(
-                      tooltip: '清除全部',
-                      icon: const Icon(Icons.clear_all),
-                      onPressed: () async {
-                        final confirmed = await showDialog<bool>(
-                          context: context,
-                          builder: (context) => AlertDialog(
-                            title: const Text('确定清除全部搜索历史？'),
-                            actions: [
-                              TextButton(onPressed: () => Navigator.of(context).pop(false), child: const Text('取消')),
-                              TextButton(onPressed: () => Navigator.of(context).pop(true), child: const Text('确定')),
-                            ],
-                          ),
-                        );
-                        if (confirmed == true) SettingsStore.instance.clearSearchHistory();
-                      },
-                    ),
-            ),
-            if (currentHistory.isEmpty && _board.isEmpty && _hots.isEmpty)
-              const EmptyState(message: '输入关键词，先看联想结果；回车进入完整搜索。'),
+              _chipSection(
+                '搜索历史',
+                currentHistory,
+                (text) {
+                  _controller.text = text;
+                  _submit(text);
+                },
+                trailing: currentHistory.isEmpty
+                    ? null
+                    : IconButton(
+                        tooltip: '清除全部',
+                        icon: const Icon(Icons.clear_all),
+                        onPressed: () async {
+                          final confirmed = await showDialog<bool>(
+                            context: context,
+                            builder: (context) => AlertDialog(
+                              title: const Text('确定清除全部搜索历史？'),
+                              actions: [
+                                TextButton(
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(false),
+                                    child: const Text('取消')),
+                                TextButton(
+                                    onPressed: () =>
+                                        Navigator.of(context).pop(true),
+                                    child: const Text('确定')),
+                              ],
+                            ),
+                          );
+                          if (confirmed == true) {
+                            SettingsStore.instance.clearSearchHistory();
+                          }
+                        },
+                      ),
+              ),
+              if (currentHistory.isEmpty && _board.isEmpty && _hots.isEmpty)
+                const EmptyState(message: '输入关键词，先看联想结果；回车进入完整搜索。'),
             ],
           ),
         );
@@ -406,28 +506,28 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
     return CenteredWidth(
       child: ListView(
         children: [
-        if (_suggestWords.isNotEmpty)
-          Padding(
-            padding: const EdgeInsets.all(16),
-            child: Wrap(
-              spacing: 8,
-              runSpacing: 8,
-              children: [
-                for (final word in _suggestWords)
-                  ActionChip(
-                    label: Text(word),
-                    onPressed: () {
-                      _controller.text = word;
-                      _submit(word);
-                    },
-                  ),
-              ],
+          if (_suggestWords.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final word in _suggestWords)
+                    ActionChip(
+                      label: Text(word),
+                      onPressed: () {
+                        _controller.text = word;
+                        _submit(word);
+                      },
+                    ),
+                ],
+              ),
             ),
-          ),
-        for (final subject in _suggestSubjects)
-          SubjectRow(subject: subject, onTap: () => _openSubject(subject)),
-        if (_suggestWords.isEmpty && _suggestSubjects.isEmpty)
-          const EmptyState(message: '没有联想结果，回车进入完整搜索。'),
+          for (final subject in _suggestSubjects)
+            SubjectRow(subject: subject, onTap: () => _openSubject(subject)),
+          if (_suggestWords.isEmpty && _suggestSubjects.isEmpty)
+            const EmptyState(message: '没有联想结果，回车进入完整搜索。'),
         ],
       ),
     );
@@ -463,21 +563,26 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
             ),
           ),
         Expanded(
-          child: _subjects.isEmpty
-              ? EmptyState(message: total == 0 ? '没有找到条目' : '该类型下没有结果')
-              : ListView.builder(
-                  controller: _scrollController,
-                  itemCount: _subjects.length + (_loadingMore ? 1 : 0),
-                  itemBuilder: (_, i) {
-                    if (i >= _subjects.length) {
-                      return const Padding(
-                        padding: EdgeInsets.all(16),
-                        child: Center(child: CircularProgressIndicator()),
-                      );
-                    }
-                    return SubjectRow(subject: _subjects[i], onTap: () => _openSubject(_subjects[i]));
-                  },
-                ),
+          child: _tabContent(
+            _subjects.isEmpty
+                ? EmptyState(message: total == 0 ? '没有找到条目' : '该类型下没有结果')
+                : ListView.builder(
+                    controller: _scrollController,
+                    itemCount: _subjects.length + (_loadingMore ? 1 : 0),
+                    itemBuilder: (_, i) {
+                      if (i >= _subjects.length) {
+                        return const Padding(
+                          padding: EdgeInsets.all(16),
+                          child: Center(child: CircularProgressIndicator()),
+                        );
+                      }
+                      return SubjectRow(
+                          subject: _subjects[i],
+                          onTap: () => _openSubject(_subjects[i]));
+                    },
+                  ),
+            hasResults: _subjects.isNotEmpty,
+          ),
         ),
       ],
     );
@@ -498,86 +603,132 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
           tabs: [for (final label in tabs) Tab(text: label)],
         ),
         if (_loading) const LinearProgressIndicator(),
-        if (_error != null)
-          Padding(padding: const EdgeInsets.all(16), child: Text(_error!)),
+        if (_error != null && _hasCurrentTabResults)
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+            child: Row(
+              children: [
+                const Expanded(child: Text('加载失败，已有结果仍可查看。')),
+                TextButton.icon(
+                  onPressed: _retryCurrentTab,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('重试'),
+                ),
+              ],
+            ),
+          ),
         Expanded(
           child: CenteredWidth(
             child: switch (_tab) {
-            0 => _subjectsTab(),
-            1 => _contents.isEmpty
-                ? const EmptyState(message: '没有找到帖子内容')
-                : ListView.builder(
-                    itemCount: _contents.length,
-                    itemBuilder: (_, i) => ListTile(
-                      title: Text(_contents[i].title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      subtitle: _contents[i].subtitle.isEmpty ? null : Text(_contents[i].subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-                    ),
-                  ),
-            2 => _groupsResult == null
-                ? const EmptyState(message: '没有找到小组')
-                : ListView(
-                    children: [
-                      if (_groupsResult!.groups.isNotEmpty)
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-                          child: Text('小组', style: TextStyle(fontWeight: FontWeight.bold)),
-                        ),
-                      for (final group in _groupsResult!.groups)
-                        ListTile(
-                          leading: group.avatar == null
-                              ? null
-                              : CircleAvatar(backgroundImage: doubanImageProvider(group.avatar!)),
-                          title: Text(group.name),
-                          subtitle: Text('${group.memberCount} 成员'),
-                          onTap: () {
-                            Navigator.of(context).push(
-                              MaterialPageRoute(
-                                builder: (_) => GroupTopicsPage(
-                                  repository: widget.repository,
-                                  groupId: group.id,
-                                  groupName: group.name,
-                                ),
-                              ),
-                            );
-                          },
-                        ),
-                      if (_groupsResult!.topics.isNotEmpty)
-                        const Padding(
-                          padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
-                          child: Text('话题', style: TextStyle(fontWeight: FontWeight.bold)),
-                        ),
-                      for (final topic in _groupsResult!.topics)
-                        ListTile(
-                          title: Text(topic.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-                          subtitle: topic.subtitle.isEmpty ? null : Text(topic.subtitle, maxLines: 1, overflow: TextOverflow.ellipsis),
-                        ),
-                    ],
-                  ),
-            _ => _users.isEmpty
-                ? const EmptyState(message: '没有找到用户')
-                : ListView.builder(
-                    itemCount: _users.length,
-                    itemBuilder: (_, i) => ListTile(
-                      leading: _users[i].avatar == null
-                          ? null
-                          : CircleAvatar(backgroundImage: doubanImageProvider(_users[i].avatar!)),
-                      title: Text(_users[i].name),
-                      subtitle: _users[i].abstractText.isEmpty
-                          ? null
-                          : Text(_users[i].abstractText, maxLines: 2, overflow: TextOverflow.ellipsis),
-                      onTap: () {
-                        Navigator.of(context).push(
-                          MaterialPageRoute(
-                            builder: (_) => Scaffold(
-                              appBar: AppBar(title: Text(_users[i].name)),
-                              body: UserPage(repository: widget.repository, initialUserId: _users[i].id),
-                            ),
+              0 => _subjectsTab(),
+              1 => _tabContent(
+                  _contents.isEmpty
+                      ? const EmptyState(message: '没有找到帖子内容')
+                      : ListView.builder(
+                          itemCount: _contents.length,
+                          itemBuilder: (_, i) => ListTile(
+                            title: Text(_contents[i].title,
+                                maxLines: 2, overflow: TextOverflow.ellipsis),
+                            subtitle: _contents[i].subtitle.isEmpty
+                                ? null
+                                : Text(_contents[i].subtitle,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis),
                           ),
-                        );
-                      },
-                    ),
-                  ),
-          },
+                        ),
+                  hasResults: _contents.isNotEmpty,
+                ),
+              2 => _tabContent(
+                  _groupsResult == null ||
+                          (_groupsResult!.groups.isEmpty &&
+                              _groupsResult!.topics.isEmpty)
+                      ? const EmptyState(message: '没有找到小组或话题')
+                      : ListView(
+                          children: [
+                            if (_groupsResult!.groups.isNotEmpty)
+                              const Padding(
+                                padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                                child: Text('小组',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.bold)),
+                              ),
+                            for (final group in _groupsResult!.groups)
+                              ListTile(
+                                leading: group.avatar == null
+                                    ? null
+                                    : CircleAvatar(
+                                        backgroundImage:
+                                            doubanImageProvider(group.avatar!)),
+                                title: Text(group.name),
+                                subtitle: Text('${group.memberCount} 成员'),
+                                onTap: () {
+                                  Navigator.of(context).push(
+                                    MaterialPageRoute(
+                                      builder: (_) => GroupTopicsPage(
+                                        repository: widget.repository,
+                                        groupId: group.id,
+                                        groupName: group.name,
+                                      ),
+                                    ),
+                                  );
+                                },
+                              ),
+                            if (_groupsResult!.topics.isNotEmpty)
+                              const Padding(
+                                padding: EdgeInsets.fromLTRB(16, 16, 16, 8),
+                                child: Text('话题',
+                                    style:
+                                        TextStyle(fontWeight: FontWeight.bold)),
+                              ),
+                            for (final topic in _groupsResult!.topics)
+                              ListTile(
+                                title: Text(topic.title,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis),
+                                subtitle: topic.subtitle.isEmpty
+                                    ? null
+                                    : Text(topic.subtitle,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis),
+                              ),
+                          ],
+                        ),
+                  hasResults: _groupsResult != null,
+                ),
+              _ => _tabContent(
+                  _users.isEmpty
+                      ? const EmptyState(message: '没有找到用户')
+                      : ListView.builder(
+                          itemCount: _users.length,
+                          itemBuilder: (_, i) => ListTile(
+                            leading: _users[i].avatar == null
+                                ? null
+                                : CircleAvatar(
+                                    backgroundImage:
+                                        doubanImageProvider(_users[i].avatar!)),
+                            title: Text(_users[i].name),
+                            subtitle: _users[i].abstractText.isEmpty
+                                ? null
+                                : Text(_users[i].abstractText,
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis),
+                            onTap: () {
+                              Navigator.of(context).push(
+                                MaterialPageRoute(
+                                  builder: (_) => Scaffold(
+                                    appBar: AppBar(title: Text(_users[i].name)),
+                                    body: UserPage(
+                                        repository: widget.repository,
+                                        initialUserId: _users[i].id),
+                                  ),
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                  hasResults: _users.isNotEmpty,
+                ),
+            },
           ),
         ),
       ],
@@ -608,7 +759,8 @@ class _SearchPageState extends State<SearchPage> with SingleTickerProviderStateM
                           setState(() => _submitted = null);
                         },
                       ),
-                border: const OutlineInputBorder(borderRadius: BorderRadius.all(Radius.circular(999))),
+                border: const OutlineInputBorder(
+                    borderRadius: BorderRadius.all(Radius.circular(999))),
               ),
               onChanged: (value) {
                 setState(() {});

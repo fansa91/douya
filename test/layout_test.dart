@@ -13,6 +13,7 @@ import 'package:douya/ui/adaptive_scaffold.dart';
 import 'package:douya/ui/breakpoints.dart';
 import 'package:douya/ui/browse_page.dart';
 import 'package:douya/ui/celebrity_page.dart';
+import 'package:douya/ui/faceted_view.dart';
 import 'package:douya/ui/group_page.dart';
 import 'package:douya/ui/group_topics_view.dart';
 import 'package:douya/ui/home_page.dart';
@@ -178,6 +179,35 @@ class _PicBrowseRepo extends FakeDoubanRepository {
       ], total: 1);
 }
 
+/// A faceted-search response with enough dimensions to overflow a
+/// tablet-sized horizontal filter row and exercise its scroll hint.
+class _ManyTagGroupsRepo extends FakeDoubanRepository {
+  @override
+  Future<TagSearchResult> fetchTagSearch(
+    String endpoint, {
+    String q = '',
+    String sort = 'U',
+    bool playable = false,
+    int start = 0,
+    int count = 20,
+  }) async =>
+      TagSearchResult(
+        items: const [Subject(id: 'tag-test', type: 'movie', title: '筛选测试条目')],
+        total: 1,
+        groups: [
+          for (var i = 1; i <= 10; i++)
+            TagGroup(
+              type: '额外筛选维度$i',
+              values: const ['全部选项', '测试选项'],
+            ),
+        ],
+        sorts: const [
+          TagSort(name: 'U', text: '默认'),
+          TagSort(name: 'T', text: '热度'),
+        ],
+      );
+}
+
 /// A browse repo whose responses only complete when the test says
 /// so, keyed by category/filter/start.
 class _SlowBrowseRepo extends FakeDoubanRepository {
@@ -200,13 +230,14 @@ class _NoBoardRepo extends FakeDoubanRepository {
 class _ManyBoardRepo extends FakeDoubanRepository {
   @override
   Future<List<HotSearchBoardItem>> fetchHotSearchBoard() async => [
-    for (var i = 1; i <= 12; i++)
-      HotSearchBoardItem(
-        name: '热搜$i',
-        score: 20000 - i * 1000,
-        uri: 'douban://douban.com/search/result?q=%23%E7%83%AD%E6%90%9C$i%23',
-      ),
-  ];
+        for (var i = 1; i <= 12; i++)
+          HotSearchBoardItem(
+            name: '热搜$i',
+            score: 20000 - i * 1000,
+            uri:
+                'douban://douban.com/search/result?q=%23%E7%83%AD%E6%90%9C$i%23',
+          ),
+      ];
 }
 
 /// A music subject detail with a track list, for the music page test.
@@ -214,7 +245,12 @@ class _MusicSubjectRepo extends FakeDoubanRepository {
   @override
   Future<SubjectDetail> fetchSubject(String type, String id) async {
     return const SubjectDetail(
-      subject: Subject(id: '38681100', type: 'music', title: '示例专辑', year: '2024', rating: Rating(value: 8.1, max: 10, count: 1000)),
+      subject: Subject(
+          id: '38681100',
+          type: 'music',
+          title: '示例专辑',
+          year: '2024',
+          rating: Rating(value: 8.1, max: 10, count: 1000)),
       summary: '这是一张示例专辑。',
       authors: ['示例歌手'],
       genres: ['民谣'],
@@ -236,16 +272,20 @@ class _PagedCelebrityRepo extends FakeDoubanRepository {
   static List<CelebrityWork> get _works25 {
     return List<CelebrityWork>.generate(25, (i) {
       return CelebrityWork(
-        subject: Subject(id: 'w$i', type: 'movie', title: '作品$i', year: '200${i % 10}'),
+        subject: Subject(
+            id: 'w$i', type: 'movie', title: '作品$i', year: '200${i % 10}'),
         roles: const ['演员'],
       );
     });
   }
 
   @override
-  Future<CelebrityWorksResult> fetchCelebrityWorks(String id, {int start = 0, int count = 20}) async {
+  Future<CelebrityWorksResult> fetchCelebrityWorks(String id,
+      {int start = 0, int count = 20}) async {
     final all = _works25;
-    final page = start < all.length ? all.sublist(start, (start + count).clamp(0, all.length)) : const <CelebrityWork>[];
+    final page = start < all.length
+        ? all.sublist(start, (start + count).clamp(0, all.length))
+        : const <CelebrityWork>[];
     return CelebrityWorksResult(works: page, total: all.length);
   }
 }
@@ -270,9 +310,12 @@ class _BigTopicRepo extends FakeDoubanRepository {
   }
 
   @override
-  Future<TopicCommentsResult> fetchTopicComments(String topicId, {int start = 0, int count = 20}) async {
+  Future<TopicCommentsResult> fetchTopicComments(String topicId,
+      {int start = 0, int count = 20}) async {
     final all = _comments100;
-    final page = start < all.length ? all.sublist(start, (start + count).clamp(0, all.length)) : const <TopicComment>[];
+    final page = start < all.length
+        ? all.sublist(start, (start + count).clamp(0, all.length))
+        : const <TopicComment>[];
     return TopicCommentsResult(comments: page, total: all.length);
   }
 }
@@ -309,7 +352,8 @@ class _NeverFeedRepo extends FakeDoubanRepository {
   final _gate = Completer<FeedResult>();
 
   @override
-  Future<FeedResult> fetchRecommendFeed({int start = 0, int count = 20}) => _gate.future;
+  Future<FeedResult> fetchRecommendFeed({int start = 0, int count = 20}) =>
+      _gate.future;
 }
 
 /// A feed repo whose second call fails and whose later calls return
@@ -458,11 +502,131 @@ void main() {
     });
   }
 
+  testWidgets('shell page title follows the selected tab on phone and desktop',
+      (tester) async {
+    await _pumpPage(
+      tester,
+      const AdaptiveScaffold(repository: _repository),
+      const Size(390, 800),
+    );
+    expect(
+      tester
+          .widget<Text>(
+              find.byKey(const ValueKey('adaptiveScaffoldMobilePageTitle')))
+          .data,
+      '发现',
+    );
+    await tester.tap(find.text('书影音'));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Text>(
+              find.byKey(const ValueKey('adaptiveScaffoldMobilePageTitle')))
+          .data,
+      '书影音',
+    );
+
+    await _pumpPage(
+      tester,
+      const AdaptiveScaffold(
+          key: ValueKey('desktop-shell'), repository: _repository),
+      const Size(1440, 900),
+    );
+    expect(
+      tester
+          .widget<Text>(
+              find.byKey(const ValueKey('adaptiveScaffoldDesktopPageTitle')))
+          .data,
+      '发现',
+    );
+    await tester.tap(find.byIcon(Icons.movie_outlined));
+    await tester.pumpAndSettle();
+    expect(
+      tester
+          .widget<Text>(
+              find.byKey(const ValueKey('adaptiveScaffoldDesktopPageTitle')))
+          .data,
+      '书影音',
+    );
+  });
+
+  testWidgets('shell switches at 600 and extends the rail at 1024',
+      (tester) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(599, 800);
+    await tester.pumpWidget(
+      const MaterialApp(home: AdaptiveScaffold(repository: _repository)),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsOneWidget);
+    expect(find.byType(NavigationRail), findsNothing);
+
+    tester.view.physicalSize = const Size(600, 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(NavigationBar), findsNothing);
+    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).extended,
+        isFalse);
+
+    tester.view.physicalSize = const Size(1023, 800);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).extended,
+        isFalse);
+    tester.view.physicalSize = const Size(1024, 800);
+    await tester.pumpAndSettle();
+    expect(tester.widget<NavigationRail>(find.byType(NavigationRail)).extended,
+        isTrue);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('subject detail switches to split layout at 900', (tester) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(899, 800);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home:
+            SubjectPage(repository: _repository, type: 'movie', id: '1292052'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(NestedScrollView), findsOneWidget);
+
+    tester.view.physicalSize = const Size(900, 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(NestedScrollView), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('group detail switches to split layout at 900', (tester) async {
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    tester.view.devicePixelRatio = 1.0;
+    tester.view.physicalSize = const Size(899, 800);
+    await tester.pumpWidget(
+      const MaterialApp(
+        home: GroupTopicsPage(repository: _repository, groupId: '146409'),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(find.byType(CustomScrollView), findsOneWidget);
+    expect(find.text('选择左侧话题'), findsNothing);
+
+    tester.view.physicalSize = const Size(900, 800);
+    await tester.pumpAndSettle();
+    expect(find.byType(CustomScrollView), findsNothing);
+    expect(find.text('选择左侧话题'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   // Step 4 (feed redo): dedupe, filter, read state, skeleton,
   // footer retry, new-content banner. The fake feed returns the
   // same two items on every call, which is exactly the rotation
   // the dedupe logic must survive.
-  testWidgets('feed dedupes rotated pages and stops when nothing new arrives', (tester) async {
+  testWidgets('feed dedupes rotated pages and stops when nothing new arrives',
+      (tester) async {
     const a = FeedItem(id: 'a', type: 'topic', title: '第一条', authorName: '甲');
     const b = FeedItem(id: 'b', type: 'topic', title: '第二条', authorName: '乙');
     const c = FeedItem(id: 'c', type: 'topic', title: '第三条', authorName: '丙');
@@ -514,7 +678,8 @@ void main() {
     expect(LocalLists.instance.isFeedRead('503570060'), isTrue);
   });
 
-  testWidgets('feed shows a skeleton while the first page loads', (tester) async {
+  testWidgets('feed shows a skeleton while the first page loads',
+      (tester) async {
     tester.view.physicalSize = const Size(390, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -540,7 +705,8 @@ void main() {
     expect(find.text('加载失败，点击重试'), findsNothing);
   });
 
-  testWidgets('feed refresh with mostly new items shows a banner', (tester) async {
+  testWidgets('feed refresh with mostly new items shows a banner',
+      (tester) async {
     final repo = _RefreshFeedRepo();
     final ticks = ValueNotifier<int>(0);
     await _pumpPage(
@@ -644,15 +810,9 @@ void main() {
     });
   }
 
-  // Step 7: the poster grid never loses columns as the window
-  // widens, and each cell stays a reasonable width.
-  //
-  // Two corrections to the first draft of this test: the content
-  // width is capped at 1440 by the page's CenteredWidth (without
-  // the cap the model keeps growing past the real layout), and the
-  // cell range is 150-270, not 150-240 — a 2-column cell peaks at
-  // ~262 just before the 3rd column appears. The failure was at
-  // window 612 (cell 241.5), not at the 1023/1024 rail switch.
+  // The shared poster grid stays between two and five columns, keeps
+  // its columns when the desktop rail expands, and caps the row at
+  // 1440px. Two-column cells can grow to ~352px before a third fits.
   test('poster grid never loses columns as the window widens', () {
     var last = 0;
     for (var w = 600.0; w <= 2560; w += 4) {
@@ -660,9 +820,12 @@ void main() {
       final content = rawContent > 1440 ? 1440.0 : rawContent;
       final spec = PosterGridSpec.fit(content - 32, 1.0);
       expect(spec.columns, greaterThanOrEqualTo(last), reason: 'window $w');
-      expect(spec.cellWidth, inInclusiveRange(150, 270), reason: 'window $w');
+      expect(spec.columns, inInclusiveRange(2, 5), reason: 'window $w');
+      expect(spec.cellWidth, inInclusiveRange(220, 355), reason: 'window $w');
       last = spec.columns;
     }
+    expect(PosterGridSpec.fit(1408, 1.0).columns, 5);
+    expect(PosterGridSpec.fit(5000, 1.0).columns, 5);
   });
 
   // Step 7: the poster's image area is close to 2:3. The fake's
@@ -671,8 +834,15 @@ void main() {
   testWidgets('browse poster is close to 2:3', (tester) async {
     await _pumpPage(
       tester,
-      _scaffolded(BrowsePage(repository: _PicBrowseRepo(), initialCategory: 'movie')),
+      _scaffolded(
+          BrowsePage(repository: _PicBrowseRepo(), initialCategory: 'movie')),
       const Size(1440, 900),
+    );
+    final grid = tester.widget<SliverGrid>(find.byType(SliverGrid).first);
+    expect(
+      (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+          .crossAxisCount,
+      5,
     );
     final s = tester.getSize(find.byType(CachedNetworkImage).first);
     expect(s.width / s.height, inInclusiveRange(0.64, 0.70));
@@ -683,14 +853,17 @@ void main() {
   // Not _pumpPage: the slow repo never completes on its own, so the
   // loading spinner would make pumpAndSettle time out. Pump by hand
   // until the results arrive.
-  testWidgets('browse ignores a stale response after switching filter', (tester) async {
+  testWidgets('browse ignores a stale response after switching filter',
+      (tester) async {
     final repo = _SlowBrowseRepo();
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      MaterialApp(home: _scaffolded(BrowsePage(repository: repo, initialCategory: 'movie'))),
+      MaterialApp(
+          home: _scaffolded(
+              BrowsePage(repository: repo, initialCategory: 'movie'))),
     );
     await tester.pump();
     await tester.tap(find.text('即将上映'));
@@ -710,7 +883,9 @@ void main() {
   // page keeps its previews and shows no spinner.
   testWidgets('board detail falls back to previews quietly', (tester) async {
     const board = RankBoard(
-      id: '1818', name: '测试榜', showRank: true,
+      id: '1818',
+      name: '测试榜',
+      showRank: true,
       previewSubjects: [
         Subject(id: '1', type: 'movie', title: '预览一'),
         Subject(id: '2', type: 'movie', title: '预览二'),
@@ -940,6 +1115,88 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  for (final (name, size, useSheet) in <(String, Size, bool)>[
+    ('360px phone', const Size(360, 800), true),
+    ('700px tablet', const Size(700, 900), true),
+    ('900px wide tablet', const Size(900, 900), false),
+  ]) {
+    testWidgets('faceted filters fit at $name', (tester) async {
+      await _pumpPage(
+        tester,
+        _scaffolded(const FacetedView(
+          repository: _repository,
+          endpoint: 'movie',
+        )),
+        size,
+      );
+      if (useSheet) {
+        expect(find.widgetWithText(OutlinedButton, '筛选'), findsOneWidget);
+        await tester.tap(find.widgetWithText(OutlinedButton, '筛选'));
+        await tester.pumpAndSettle();
+        expect(find.text('地区'), findsOneWidget);
+      } else {
+        expect(find.byType(HScrollRow), findsOneWidget);
+        expect(find.widgetWithText(OutlinedButton, '筛选'), findsNothing);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
+  testWidgets('faceted horizontal filters explain how to reveal overflow',
+      (tester) async {
+    await _pumpPage(
+      tester,
+      _scaffolded(FacetedView(
+        repository: _ManyTagGroupsRepo(),
+        endpoint: 'movie',
+      )),
+      const Size(900, 900),
+    );
+    expect(find.byType(HScrollRow), findsOneWidget);
+    expect(find.text('左右滑动查看更多筛选项'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  for (final size in [
+    const Size(360, 800),
+    const Size(700, 900),
+    const Size(900, 900),
+  ]) {
+    testWidgets('faceted filters fit at $size with 160% text scaling',
+        (tester) async {
+      tester.view.physicalSize = size;
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.resetPhysicalSize);
+      addTearDown(tester.view.resetDevicePixelRatio);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) {
+              final mediaQuery = MediaQuery.of(context);
+              return MediaQuery(
+                data: mediaQuery.copyWith(
+                  textScaler: const TextScaler.linear(1.6),
+                ),
+                child: _scaffolded(const FacetedView(
+                  repository: _repository,
+                  endpoint: 'movie',
+                )),
+              );
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('仅看可播放'), findsOneWidget);
+      if (size.width < 900) {
+        await tester.tap(find.widgetWithText(OutlinedButton, '筛选'));
+        await tester.pumpAndSettle();
+        expect(find.text('地区'), findsOneWidget);
+      }
+      expect(tester.takeException(), isNull);
+    });
+  }
+
   // Task 5 (new plan): desktop detail at 900/1024/1440/1920. The
   // right column is 28% of the page width clamped to 340–440,
   // measured through the TabBar that sits inside it; the mobile
@@ -971,8 +1228,26 @@ void main() {
     expect(await tabBarWidth(const Size(1920, 1080)), closeTo(440, 1));
   });
 
-  testWidgets('no hard-coded grey placeholder in dark mode',
+  testWidgets(
+      'subject mobile tabs follow the summary before the remaining info',
       (tester) async {
+    await _pumpPage(
+      tester,
+      const SubjectPage(repository: _repository, type: 'movie', id: '1292052'),
+      const Size(390, 1200),
+    );
+    final summaryY = tester
+        .getTopLeft(
+          find.text('希望放在心里，永远不会褪色。这是一部关于自由与希望的电影。'),
+        )
+        .dy;
+    final tabsY = tester.getTopLeft(find.text('评论')).dy;
+    final castY = tester.getTopLeft(find.text('影人')).dy;
+    expect(summaryY, lessThan(tabsY));
+    expect(tabsY, lessThan(castY));
+  });
+
+  testWidgets('no hard-coded grey placeholder in dark mode', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1004,13 +1279,11 @@ void main() {
   // (split, list 420). Pumped once and resized between checks: a
   // second pumpWidget would reuse the shell's state instead of
   // starting fresh.
-  testWidgets('group split and list width follow the new plan',
-      (tester) async {
+  testWidgets('group split and list width follow the new plan', (tester) async {
     (bool, double) measure() {
       final hasDetail = find.byType(TopicDetailView).evaluate().isNotEmpty;
-      final listWidth = hasDetail
-          ? tester.getSize(find.byType(ListView).first).width
-          : 0.0;
+      final listWidth =
+          hasDetail ? tester.getSize(find.byType(ListView).first).width : 0.0;
       return (hasDetail, listWidth);
     }
 
@@ -1080,7 +1353,8 @@ void main() {
       id: '1292052',
       type: 'movie',
       title: '肖申克的救赎',
-      pic: 'https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2930565623.jpg',
+      pic:
+          'https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2930565623.jpg',
     );
     tester.view.physicalSize = const Size(400, 400);
     tester.view.devicePixelRatio = 2.0;
@@ -1110,7 +1384,8 @@ void main() {
       id: '1292052',
       type: 'movie',
       title: '肖申克的救赎',
-      pic: 'https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2930565623.jpg',
+      pic:
+          'https://img3.doubanio.com/view/photo/m_ratio_poster/public/p2930565623.jpg',
     );
     tester.view.physicalSize = const Size(400, 400);
     tester.view.devicePixelRatio = 2.0;
@@ -1214,7 +1489,9 @@ void main() {
   // Item 1: the hot section became a 热门 tab; the default 最新
   // tab holds the quote and the floors, the 热门 tab the API's
   // popular replies (路人3/路人4) with no floor numbers.
-  testWidgets('topic detail shows author badge, ip location, quote, hot replies', (tester) async {
+  testWidgets(
+      'topic detail shows author badge, ip location, quote, hot replies',
+      (tester) async {
     await _pumpPage(
       tester,
       const TopicDetailPage(repository: _repository, topicId: '504122375'),
@@ -1240,13 +1517,16 @@ void main() {
   // pauses after 3 auto pages, so a 100-reply topic has 80 loaded
   // when the tab is opened (on mobile the footer would cascade to
   // the full list, so the note never shows there).
-  testWidgets('topic detail hot tab falls back to most-liked loaded replies', (tester) async {
+  testWidgets('topic detail hot tab falls back to most-liked loaded replies',
+      (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      MaterialApp(home: _scaffolded(TopicDetailPage(repository: _BigTopicRepo(), topicId: '504122375'))),
+      MaterialApp(
+          home: _scaffolded(TopicDetailPage(
+              repository: _BigTopicRepo(), topicId: '504122375'))),
     );
     await tester.pumpAndSettle();
     await tester.tap(find.text('热门'));
@@ -1271,7 +1551,9 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      MaterialApp(home: _scaffolded(const TopicDetailPage(repository: _repository, topicId: '504122375'))),
+      MaterialApp(
+          home: _scaffolded(const TopicDetailPage(
+              repository: _repository, topicId: '504122375'))),
     );
     await tester.pumpAndSettle();
     expect(find.text('热门').hitTestable(), findsNothing);
@@ -1335,7 +1617,9 @@ void main() {
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      MaterialApp(home: _scaffolded(TopicDetailPage(repository: _NeverTopicRepo(), topicId: '504122375'))),
+      MaterialApp(
+          home: _scaffolded(TopicDetailPage(
+              repository: _NeverTopicRepo(), topicId: '504122375'))),
     );
     await tester.pump();
     expect(find.byType(TopicDetailSkeleton), findsOneWidget);
@@ -1359,13 +1643,16 @@ void main() {
 
   // Step 3: on desktop the replies header stays pinned while the
   // body column scrolls.
-  testWidgets('topic detail desktop replies header stays pinned', (tester) async {
+  testWidgets('topic detail desktop replies header stays pinned',
+      (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
     addTearDown(tester.view.resetDevicePixelRatio);
     await tester.pumpWidget(
-      MaterialApp(home: _scaffolded(const TopicDetailPage(repository: _repository, topicId: '504122375'))),
+      MaterialApp(
+          home: _scaffolded(const TopicDetailPage(
+              repository: _repository, topicId: '504122375'))),
     );
     await tester.pumpAndSettle();
     await tester.drag(find.byType(ListView).first, const Offset(0, -600));
@@ -1392,13 +1679,16 @@ void main() {
   // Step 2: the fake comments endpoint pages by start/count and
   // reports the total.
   test('fake fetchTopicComments pages and totals', () async {
-    final first = await _repository.fetchTopicComments('504122375', start: 0, count: 20);
+    final first =
+        await _repository.fetchTopicComments('504122375', start: 0, count: 20);
     expect(first.comments.length, 20);
     expect(first.total, 25);
-    final second = await _repository.fetchTopicComments('504122375', start: 20, count: 20);
+    final second =
+        await _repository.fetchTopicComments('504122375', start: 20, count: 20);
     expect(second.comments.length, 5);
     expect(second.total, 25);
-    final pastEnd = await _repository.fetchTopicComments('504122375', start: 25, count: 20);
+    final pastEnd =
+        await _repository.fetchTopicComments('504122375', start: 25, count: 20);
     expect(pastEnd.comments, isEmpty);
   });
 
@@ -1440,7 +1730,8 @@ void main() {
   testWidgets('music detail shows tracks and release info', (tester) async {
     await _pumpPage(
       tester,
-      SubjectPage(repository: _MusicSubjectRepo(), type: 'music', id: '38681100'),
+      SubjectPage(
+          repository: _MusicSubjectRepo(), type: 'music', id: '38681100'),
       const Size(390, 3000),
     );
     expect(find.text('曲目'), findsOneWidget);
@@ -1458,7 +1749,10 @@ void main() {
   // Step 2: the search page's empty state shows the hot search board
   // (rank, name, abbreviated score) from the fake repository.
   testWidgets('search page shows the hot search board', (tester) async {
-    await _pumpPage(tester, const SearchPage(repository: FakeDoubanRepository()), const Size(390, 3000));
+    await _pumpPage(
+        tester,
+        const SearchPage(repository: FakeDoubanRepository()),
+        const Size(390, 3000));
     expect(find.text('热搜榜'), findsOneWidget);
     expect(find.text('示例热搜一'), findsOneWidget);
     expect(find.text('2.7万'), findsOneWidget);
@@ -1469,7 +1763,10 @@ void main() {
 
   // Step 2: tapping a board row runs the search with its keyword.
   testWidgets('tapping a board row searches its keyword', (tester) async {
-    await _pumpPage(tester, const SearchPage(repository: FakeDoubanRepository()), const Size(390, 3000));
+    await _pumpPage(
+        tester,
+        const SearchPage(repository: FakeDoubanRepository()),
+        const Size(390, 3000));
     await tester.tap(find.text('示例热搜一'));
     await tester.pumpAndSettle();
     expect(find.text('肖申克的救赎'), findsWidgets);
@@ -1478,17 +1775,79 @@ void main() {
 
   // Step 2: when the board fails, the old hot-search chips are the
   // fallback instead of an empty board.
-  testWidgets('search page falls back to hot chips when the board is empty', (tester) async {
-    await _pumpPage(tester, SearchPage(repository: _NoBoardRepo()), const Size(390, 3000));
+  testWidgets('search page falls back to hot chips when the board is empty',
+      (tester) async {
+    await _pumpPage(
+        tester, SearchPage(repository: _NoBoardRepo()), const Size(390, 3000));
     expect(find.text('热搜榜'), findsNothing);
     expect(find.text('热搜'), findsOneWidget);
     expect(find.text('肖申克的救赎'), findsWidgets);
   });
 
+  testWidgets('search shows loading before an empty or failed result',
+      (tester) async {
+    final repository = _DeferredSubjectsRepo();
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester
+        .pumpWidget(MaterialApp(home: SearchPage(repository: repository)));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(find.byType(TextField), '等待中的搜索');
+    tester.widget<TextField>(find.byType(TextField)).onSubmitted!('等待中的搜索');
+    await tester.pump();
+    expect(find.byType(LoadingList), findsOneWidget);
+    expect(find.text('没有找到条目'), findsNothing);
+
+    repository.result.complete(const SearchSubjectsResult(
+      items: [Subject(id: 'done', type: 'movie', title: '加载完成')],
+      total: 1,
+    ));
+    await tester.pumpAndSettle();
+    expect(find.text('加载完成'), findsOneWidget);
+    expect(find.byType(LoadingList), findsNothing);
+  });
+
+  testWidgets(
+      'search shows a distinct empty state after a successful empty response',
+      (tester) async {
+    await _pumpPage(tester, SearchPage(repository: _EmptySubjectsRepo()),
+        const Size(390, 800));
+    await tester.enterText(find.byType(TextField), '没有命中');
+    tester.widget<TextField>(find.byType(TextField)).onSubmitted!('没有命中');
+    await tester.pumpAndSettle();
+
+    expect(find.text('没有找到条目'), findsOneWidget);
+    expect(find.byType(RetryState), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('search failure offers retry and recovers', (tester) async {
+    final repository = _RetrySubjectsRepo();
+    await _pumpPage(
+        tester, SearchPage(repository: repository), const Size(390, 800));
+    await tester.enterText(find.byType(TextField), '可重试搜索');
+    tester.widget<TextField>(find.byType(TextField)).onSubmitted!('可重试搜索');
+    await tester.pumpAndSettle();
+
+    expect(find.text('搜索失败，请检查网络后重试。'), findsOneWidget);
+    expect(find.byType(RetryState), findsOneWidget);
+    await tester.tap(find.text('重试'));
+    await tester.pumpAndSettle();
+
+    expect(repository.calls, 2);
+    expect(find.text('重试后找到'), findsOneWidget);
+    expect(find.byType(RetryState), findsNothing);
+    expect(tester.takeException(), isNull);
+  });
+
   // Step 2: on mobile only the first 10 board rows show until
   // "查看全部" expands the list.
   testWidgets('board shows 10 rows on mobile until expanded', (tester) async {
-    await _pumpPage(tester, SearchPage(repository: _ManyBoardRepo()), const Size(390, 3000));
+    await _pumpPage(tester, SearchPage(repository: _ManyBoardRepo()),
+        const Size(390, 3000));
     expect(find.text('热搜10'), findsOneWidget);
     expect(find.text('热搜11'), findsNothing);
     expect(find.text('查看全部（12 条）'), findsOneWidget);
@@ -1502,7 +1861,8 @@ void main() {
   // Step 3: the group page opens on 发现 with the "更多小组" grid,
   // and 加载更多 appends the next page (deduped by group id).
   testWidgets('group page discover tab loads more groups', (tester) async {
-    await _pumpPage(tester, const GroupPage(repository: FakeDoubanRepository()), const Size(390, 800));
+    await _pumpPage(tester, const GroupPage(repository: FakeDoubanRepository()),
+        const Size(390, 800));
     expect(find.text('发现'), findsOneWidget);
     expect(find.text('更多小组一'), findsOneWidget);
     expect(find.text('更多小组二'), findsOneWidget);
@@ -1517,7 +1877,8 @@ void main() {
 
   // Step 3: the 热门榜 segment still shows the hot groups.
   testWidgets('group page hot segment shows hot groups', (tester) async {
-    await _pumpPage(tester, const GroupPage(repository: FakeDoubanRepository()), const Size(390, 800));
+    await _pumpPage(tester, const GroupPage(repository: FakeDoubanRepository()),
+        const Size(390, 800));
     await tester.tap(find.text('热门榜'));
     await tester.pumpAndSettle();
     expect(find.text('后会友期'), findsOneWidget);
@@ -1526,7 +1887,8 @@ void main() {
 
   // Step 4: the landing page sections the groups (boards as cards,
   // tags as chips) and a tag chip opens the filter preselected.
-  testWidgets('landing page opens the filter with the tag preselected', (tester) async {
+  testWidgets('landing page opens the filter with the tag preselected',
+      (tester) async {
     await _pumpPage(
       tester,
       const LandingPage(repository: FakeDoubanRepository(), endpoint: 'movie'),
@@ -1560,7 +1922,8 @@ void main() {
   testWidgets('browse page find chip opens the landing page', (tester) async {
     await _pumpPage(
       tester,
-      _scaffolded(const BrowsePage(repository: FakeDoubanRepository(), initialCategory: 'movie')),
+      _scaffolded(const BrowsePage(
+          repository: FakeDoubanRepository(), initialCategory: 'movie')),
       const Size(390, 800),
     );
     expect(find.text('找片'), findsOneWidget);
@@ -1587,7 +1950,10 @@ void main() {
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => const ImagePreviewPage(
-                      urls: ['https://img.example/a.jpg', 'https://img.example/b.jpg'],
+                      urls: [
+                        'https://img.example/a.jpg',
+                        'https://img.example/b.jpg'
+                      ],
                     ),
                   ),
                 );
@@ -1603,7 +1969,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.text('1/2'), findsOneWidget);
-    await tester.timedDrag(find.byType(PhotoViewGallery), const Offset(0, 300), const Duration(milliseconds: 300));
+    await tester.timedDrag(find.byType(PhotoViewGallery), const Offset(0, 300),
+        const Duration(milliseconds: 300));
     // Let the dismiss animation (200ms) and the pop transition run.
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
@@ -1622,7 +1989,8 @@ void main() {
               onPressed: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
-                    builder: (_) => const ImagePreviewPage(urls: ['https://img.example/a.jpg']),
+                    builder: (_) => const ImagePreviewPage(
+                        urls: ['https://img.example/a.jpg']),
                   ),
                 );
               },
@@ -1637,7 +2005,8 @@ void main() {
       await tester.pump(const Duration(milliseconds: 100));
     }
     expect(find.text('1/1'), findsOneWidget);
-    await tester.timedDrag(find.byType(PhotoViewGallery), const Offset(0, 50), const Duration(milliseconds: 500));
+    await tester.timedDrag(find.byType(PhotoViewGallery), const Offset(0, 50),
+        const Duration(milliseconds: 500));
     for (var i = 0; i < 10; i++) {
       await tester.pump(const Duration(milliseconds: 100));
     }
@@ -1718,6 +2087,16 @@ void main() {
     );
     await tester.pumpAndSettle();
     expect(find.byType(SubjectPosterCard), findsWidgets);
+    final grid = tester.widget<SliverGrid>(find.byType(SliverGrid).first);
+    expect(
+      (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount)
+          .crossAxisCount,
+      4,
+    );
+    expect(
+      tester.getSize(find.byType(SubjectPosterCard).first).width,
+      closeTo(255.75, 1),
+    );
     await tester.tap(find.byType(SubjectPosterCard).first);
     await tester.pumpAndSettle();
     expect(find.byType(SubjectPage), findsOneWidget);
@@ -1745,8 +2124,7 @@ void main() {
 
   // Step 3: with no bound id and no initialUserId, the user page
   // shows the bind guide instead of someone else's interests.
-  testWidgets('user page shows the bind guide when unbound',
-      (tester) async {
+  testWidgets('user page shows the bind guide when unbound', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1789,10 +2167,39 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('viewing another user does not replace the bound profile',
+      (tester) async {
+    tester.view.physicalSize = const Size(390, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(() => LocalLists.instance.setMyUserId(null));
+    await LocalLists.instance.setMyUserId('my-bound-id');
+    final repository = _ProfileSwitchRepo();
+    await tester.pumpWidget(
+      MaterialApp(
+        home: _scaffolded(
+            UserPage(repository: repository, initialUserId: 'first-viewed-id')),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('查看其他用户'));
+    await tester.pumpAndSettle();
+    expect(find.text('查看其他用户'), findsNWidgets(2));
+    await tester.enterText(find.byType(TextField), 'other-user-id');
+    await tester.tap(find.widgetWithText(FilledButton, '查看'));
+    await tester.pumpAndSettle();
+
+    expect(repository.requestedUserIds, contains('other-user-id'));
+    expect(LocalLists.instance.myUserId, 'my-bound-id');
+    expect(find.text('用户 other-user-id'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
   // Step 3: switching back to a visited (type, status) tab reuses
   // the cache instead of fetching again.
-  testWidgets('user page caches interests per type and status',
-      (tester) async {
+  testWidgets('user page caches interests per type and status', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1853,7 +2260,54 @@ class _CountingRepository extends FakeDoubanRepository {
     int count = 50,
   }) {
     interestsCalls++;
-    return super.fetchInterests(userId, type, status, start: start, count: count);
+    return super
+        .fetchInterests(userId, type, status, start: start, count: count);
+  }
+}
+
+class _DeferredSubjectsRepo extends FakeDoubanRepository {
+  final result = Completer<SearchSubjectsResult>();
+
+  @override
+  Future<SearchSubjectsResult> fetchSearchSubjects(String query,
+          {String? type, int start = 0, int count = 20}) =>
+      result.future;
+}
+
+class _EmptySubjectsRepo extends FakeDoubanRepository {
+  @override
+  Future<SearchSubjectsResult> fetchSearchSubjects(String query,
+          {String? type, int start = 0, int count = 20}) async =>
+      const SearchSubjectsResult();
+}
+
+class _RetrySubjectsRepo extends FakeDoubanRepository {
+  var calls = 0;
+
+  @override
+  Future<SearchSubjectsResult> fetchSearchSubjects(String query,
+      {String? type, int start = 0, int count = 20}) async {
+    calls++;
+    if (calls == 1) throw StateError('offline');
+    return const SearchSubjectsResult(
+      items: [Subject(id: 'retry', type: 'movie', title: '重试后找到')],
+      total: 1,
+    );
+  }
+}
+
+class _ProfileSwitchRepo extends FakeDoubanRepository {
+  final requestedUserIds = <String>[];
+
+  @override
+  Future<UserProfile> fetchUser(String id) async {
+    requestedUserIds.add(id);
+    return UserProfile(
+      id: id,
+      name: '用户 $id',
+      followersCount: 0,
+      followingCount: 0,
+    );
   }
 }
 
@@ -1861,7 +2315,8 @@ class _CountingRepository extends FakeDoubanRepository {
 /// skeleton stays on screen.
 class _NeverTopicRepo extends FakeDoubanRepository {
   @override
-  Future<TopicDetail> fetchTopic(String topicId) => Completer<TopicDetail>().future;
+  Future<TopicDetail> fetchTopic(String topicId) =>
+      Completer<TopicDetail>().future;
 }
 
 /// Step 3: a repository whose first topic fetch fails, then

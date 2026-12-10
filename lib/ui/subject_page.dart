@@ -110,8 +110,8 @@ class _TrailersPage extends StatelessWidget {
 
 /// Subject detail. Left 3/4 holds the subject info, trailers,
 /// celebrities and photos; right 1/4 holds tabbed related videos /
-/// comments. Mobile stacks the same sections and switches the two
-/// right-side tabs below them. Both share the same SubjectDetail
+/// comments. Mobile stacks the same sections and pins the two tabs
+/// immediately after the summary. Both share the same SubjectDetail
 /// view model.
 ///
 /// Stateful so the detail future is created once in initState: the
@@ -1026,9 +1026,10 @@ class _MobileDetailState extends State<_MobileDetail> with SingleTickerProviderS
   Widget build(BuildContext context) {
     final detail = widget.detail;
     final repository = widget.repository;
-    // NestedScrollView with a pinned tab header: the info sections
-    // scroll away, but the 相关视频 / 评论 switch stays at the top
-    // while the tab content scrolls beneath it. (Previously the
+    // NestedScrollView with a pinned tab header immediately after the
+    // summary: the remaining info sections scroll away, but the
+    // 相关视频 / 评论 switch stays at the top while the tab content
+    // scrolls beneath it. (Previously the
     // TabBar lived inside the page ListView and scrolled away with
     // the content, so switching tabs mid-comments meant scrolling
     // all the way back up.) Each tab keeps its own scroll offset
@@ -1043,6 +1044,22 @@ class _MobileDetailState extends State<_MobileDetail> with SingleTickerProviderS
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Text(detail.summary),
               ),
+              const SizedBox(height: 16),
+            ],
+          ),
+        ),
+        SliverPersistentHeader(
+          pinned: true,
+          delegate: PinnedTabBarDelegate(
+            TabBar(
+              controller: _tabController,
+              tabs: const [Tab(text: '相关视频'), Tab(text: '评论')],
+            ),
+          ),
+        ),
+        SliverToBoxAdapter(
+          child: Column(
+            children: [
               Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: _AwardsSection(repository: repository, type: detail.subject.type, id: detail.subject.id),
@@ -1065,15 +1082,6 @@ class _MobileDetailState extends State<_MobileDetail> with SingleTickerProviderS
               ),
               const SizedBox(height: 16),
             ],
-          ),
-        ),
-        SliverPersistentHeader(
-          pinned: true,
-          delegate: PinnedTabBarDelegate(
-            TabBar(
-              controller: _tabController,
-              tabs: const [Tab(text: '相关视频'), Tab(text: '评论')],
-            ),
           ),
         ),
       ],

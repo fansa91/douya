@@ -63,17 +63,12 @@ class Breakpoints {
   static WindowSize ofContext(BuildContext context) =>
       of(MediaQuery.sizeOf(context).width);
 
-  /// Poster-grid column count from Browse's rule: a ~240 poster
-  /// inside the 1440-capped row with 48 of horizontal padding,
-  /// 2-5 columns. Kept exact — a plain (width / 240) would add a
-  /// sixth column on very wide windows. The home feed masonry uses a
-  /// different formula (card ~360) and is deliberately not this one.
-  static int posterColumns(double width) =>
-      ((width - 48) / 240).floor().clamp(2, 5);
 }
 
-/// Poster grid: column count from a target cell width, with the
-/// cover area fixed at 2:3.
+/// Shared desktop poster-grid sizing: cards target a prominent ~240px
+/// width and stop at five columns, matching Browse and personal/celebrity
+/// work grids. The slightly smaller 230px fit target avoids losing a
+/// column when the shell's rail expands. Covers stay fixed at 2:3.
 class PosterGridSpec {
   const PosterGridSpec({required this.columns, required this.cellWidth, required this.cellHeight});
   final int columns;
@@ -81,12 +76,12 @@ class PosterGridSpec {
   final double cellHeight;
 
   static const double gap = 16;
-  static const double targetWidth = 170;
+  static const double targetWidth = 230;
 
   /// [available]: the width after removing the left/right padding;
   /// [textScale]: MediaQuery.textScalerOf(context).scale(14) / 14
   factory PosterGridSpec.fit(double available, double textScale) {
-    final cols = ((available + gap) / (targetWidth + gap)).floor().clamp(2, 8);
+    final cols = ((available + gap) / (targetWidth + gap)).floor().clamp(2, 5);
     final w = (available - gap * (cols - 1)) / cols;
     final textH = 8 + 2 + 2 * 20 * textScale; // spacing + title row + rating row
     return PosterGridSpec(columns: cols, cellWidth: w, cellHeight: w * 1.5 + textH);

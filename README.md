@@ -26,23 +26,25 @@
   存 SharedPreferences，改完整个应用配色跟着变）。
   组件用 M3 的 `NavigationBar`（手机底部）、`NavigationRail`（桌面左侧）、
   M3 卡片圆角和 `surfaceContainerHighest` 占位色，不用旧版 Material 2 的 BottomNavigationBar。
-- 断点（代码已实现）：宽度 `<600` 走手机底部 Tab，`>=600` 走 NavigationRail，
-  `>=1024` 走加宽 Rail；桌面搜索框在顶部，带“访客模式”Chip。
-  更细的设计目标（内容最大宽、右侧辅助栏等）见 `../douban-guest-api/UI_DESIGN.md`，
-  代码里尚未全部落地，不要把设计稿当成已实现。
+- 响应式行为（按窗口宽度）：`<600px` 使用手机底部导航，`>=600px` 使用左侧 NavigationRail，
+  `>=1024px` Rail 展开；手机顶栏标题随当前 Tab 切换，桌面内容区显示当前页面标题。
+  影视详情和小组话题详情在 `>=900px` 切换为双栏布局。桌面搜索框在顶部，带“访客模式”Chip。
+  600、900、1024px 的边界两侧均有 widget 测试；更细的设计目标（内容最大宽、右侧辅助栏等）
+  见 `../douban-guest-api/UI_DESIGN.md`，代码里尚未全部落地，不要把设计稿当成已实现。
 
-## 样板图（不是真实截图）
+## 当前运行截图（Flutter 实际渲染）
 
-下面两张是按 UI 设计画的样板图，用来对齐布局，不是真机跑出来的截图。
-本机已有 Flutter 3.47.7（2026-10-31 装好，`flutter analyze` / `flutter test` 都能本地跑），但本地没有 Android SDK，真机截图仍要等你在设备上跑起来后再替换。
+以下截图由 Flutter 3.47.7 启动当前应用后直接捕获，展示真实 Flutter 界面而非设计稿；数据来自默认的
+`FakeDoubanRepository`，仅用于离线示例。手机图是 390×844 的窗口截图，不是真机照片；桌面图是 1440×900。
+为生成桌面截图，临时 Linux runner 只在 `/tmp/douya-shot` 副本中创建，没有加入仓库平台工程。
 
-![手机样板图：底部 NavigationBar、海报网格](docs/images/sample-mobile.png)
+![手机运行截图（390×844）：当前发现页、动态示例和底部导航](docs/images/sample-mobile.png)
 
-![桌面样板图：左侧 NavigationRail、海报网格、右侧相关栏](docs/images/sample-desktop.png)
+![桌面运行截图（1440×900）：当前发现页、顶部搜索和左侧 NavigationRail](docs/images/sample-desktop.png)
 
-### 近期改动结构示意
+### 历史结构草图
 
-下面四张是 2026-10-31 几轮改动对应的结构示意（同样不是真实截图，每张左侧是移动端、右侧是桌面端）：
+下面四张是 2026-10-31 几轮改动对应的结构示意，不是运行截图（每张左侧是移动端、右侧是桌面端）：
 
 - 影视详情页：信息区在上，相关视频 / 评论切换页吸顶固定。
 
@@ -204,16 +206,9 @@ v0.2 真机反馈的三批修复（https://github.com/fansa91/douya/releases/tag
 - **访客版范围**：只读，不登录、不写标记、不关注、不点赞、不评论、不发动态、不看通知和豆邮。
   `group/user/{id}/joined_groups` 在访客签名下实测返回 403，所以没有“我的小组”列表，
   只有已知小组浏览。
-- **本机验证边界（重要）**：本机没有 Flutter / Dart SDK，所以这里没有跑过
-  `flutter pub get`、`flutter analyze`、`flutter test`、`flutter run`。
-  代码只做了人工的括号和导入自查，请在你有 Flutter 的机器上跑下面命令后再继续：
-
-```sh
-cd douya
-flutter pub get
-flutter analyze
-flutter run
-```
+- **本次本地验证（Flutter 3.47.7）**：`flutter analyze` 无问题，完整 `flutter test` 共 245 项全部通过。
+  `test/layout_test.dart` 覆盖 599/600、899/900、1023/1024px 两侧的响应式边界。
+  本次未在 Android / iOS 真机上验证；截图使用的临时 Linux runner 仅存在于 `/tmp/douya-shot`，未加入仓库。
 
 ## 发布（Release Actions）
 

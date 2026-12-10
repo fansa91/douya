@@ -259,6 +259,11 @@ void main() {
     // Poster cards with "年份 · 角色" under the title.
     expect(find.byType(SubjectPosterCard), findsWidgets);
     expect(find.text('2003 · 导演'), findsOneWidget);
+    await tester.scrollUntilVisible(
+      find.text('2010 · 编剧'),
+      300,
+      scrollable: find.byType(Scrollable).last,
+    );
     expect(find.text('2010 · 编剧'), findsOneWidget);
     // Three works share 1994 · 演员 (肖申克， 低俗小说， 阿甘正传）.
     expect(find.text('1994 · 演员'), findsWidgets);
@@ -272,6 +277,22 @@ void main() {
     final left = tester.getSize(find.byType(ListView).first);
     expect(left.width, greaterThanOrEqualTo(320));
     expect(left.width, lessThanOrEqualTo(360));
+    final grid = tester.widget<SliverGrid>(
+      find
+          .descendant(
+            of: find.byType(CustomScrollView).last,
+            matching: find.byType(SliverGrid),
+          )
+          .first,
+    );
+    expect(
+      (grid.gridDelegate as SliverGridDelegateWithFixedCrossAxisCount).crossAxisCount,
+      4,
+    );
+    expect(
+      tester.getSize(find.byType(SubjectPosterCard).first).width,
+      closeTo(249.75, 1),
+    );
   });
 
   testWidgets('photo wall page is a 3-column grid with a footer', (tester) async {
