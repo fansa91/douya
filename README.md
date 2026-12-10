@@ -68,11 +68,13 @@
 
 - **自适应外壳**：手机底部 4 个 Tab（发现 / 书影音 / 小组 / 我的），
   桌面左侧 NavigationRail，搜索页是独立 push 页（不是 Tab）。
-- **假数据仓库（默认）**：`FakeDoubanRepository`，不需要 key、不联网就能看布局，
-  示例数据就是肖申克的救赎、红楼梦那几个已验证过的条目 id。
-- **真实 Frodo 客户端（结构已搭好）**：`DoubanClient.signedGet` / `signedGetList`，
-  HMAC-SHA1 签名（path 带 `/api/v2` 前缀、秒级 `_ts`、完整 Frodo UA），
-  凭证只经 `--dart-define` 传入，不写进代码。
+- **真实 Frodo 客户端（默认）**：`DoubanClient.signedGet` / `signedGetList`，
+  HMAC-SHA1 签名（path 带 `/api/v2` 前缀、秒级 `_ts`、完整 Frodo UA）。
+  API key 和 HMAC secret 是公开、所有用户共享的 app 凭证，作为源码默认值；
+  任何人都可从客户端提取，它们不识别用户，也不是个人账号密钥。
+  本地构建可用 `--dart-define=DOUBAN_API_KEY=...` 和
+  `--dart-define=DOUBAN_API_SECRET=...` 覆盖默认值。`FakeDoubanRepository`
+  仍供离线示例和测试使用；显式传入空的 key 或 secret 才会切到假数据。
   真实客户端代码已接线的接口（尚未在 Flutter 真机上跑通过，见文末验证边界）：条目详情、短评、长评、剧照、预告片（详情的 `trailers` 字段，mp4）、同类推荐（裸数组解析）、
   相关豆列、影人列表 / 详情 / 作品、用户主页、用户收藏、小组话题列表、话题详情 / 回复、
   **搜索全套**：`/search/subjects`（分页 + 类型筛选）、`/search/suggestion`（联想词 + 联想条目）、
@@ -82,6 +84,8 @@
   输入 300ms 防抖后显示 Frodo 联想词 + 联想条目，回车后是 4 个 tab（条目 / 帖子 / 小组 / 用户），
   条目 tab 支持类型筛选和滑到底部加载更多，小组和用户 tab 点进去是预填 id 的小组 / 用户页。
   帖子内容和小组话题目前只读展示，没有详情页，点击不跳转。
+- **豆瓣登录接入（代码已接通，尚未由 douya 实测）**：设置页提供账号密码表单；密码经 HTTPS 发送至 OAuth token 接口，不写入本地设置或日志。遇 HTTP 400 / code 9000 时，只接受固定的 `douban://douban.com/account/login_verify_phone?user_id=数字` 挑战地址，初始化账号保护会话后请求短信码并提交验证。验证码和临时 Cookie 只保留在内存中；会话写入系统安全存储。登录态 Frodo 请求只有在 `/api/v2/~me` 成功核验后才会附带 Bearer token 和 token 签名；使用默认或覆盖后的 OAuth client 参数时，应用启动及每次登录态请求前都会检查到期时间，剩余 60 秒内自动执行 refresh grant，轮换的会话安全保存并再次经 `/~me` 核验，刷新失败时不会发送过期或未核验 token。这是按需续期，不是操作系统后台定时任务。核验成功后发现页切换到登录态首页动态；退出登录会清除本地会话并回到访客动态流。图形验证码或接口异常时可改用豆瓣官方网页登录；Android、iOS、macOS 仍保留 deep-link 回调。
+- **验证边界**：API 文档 §18 的密码保护 9000、短信请求/校验、token、`/~me`、搜索和 refresh 结果来自第三方真实账号脚本，不是 douya 应用验证。`/accounts/auth2_redir` 账号保护页初始化与跳转方式来自 §17 第三方实现，文档未单独报告它在 douya 或 §18 脚本中的实测结果。Flutter 3.47.7 下的 `flutter analyze` 和完整 `flutter test` 已运行；代码与 UI 仍需在应用构建和设备上验收。OAuth `client_id` / `client_secret` 默认分别复用公开 Frodo API key / HMAC secret，可用 `DOUBAN_OAUTH_CLIENT_ID` / `DOUBAN_OAUTH_CLIENT_SECRET` 编译参数分别覆盖；这些客户端共享值会进入二进制，不是个人账号密钥或长期机密。默认值可用于 OAuth 登录、`/~me` 核验和短信验证码请求。官方网页登录仍可作为备用，但会话必须由 API 核验后才用于登录态请求。
 - **图片预览（参考 c001apk 的 ImageViewPage）**：剧照和海报点开是全屏画廊
   （`lib/ui/image_preview_page.dart`，photo_view + cached_network_image），
   顶部显示 `当前 / 总数`，可缩放（最大 covered × 8）、滑动切换，桌面左右键切换，长按菜单目前只有复制链接。
@@ -90,8 +94,7 @@
   有播放/暂停、进度条、点画面显示/隐藏控制条，播放中 3 秒无操作自动隐藏控制条。
   预告片地址是详情接口实时返回的，不硬编码（Frodo 预告地址有时效）。
 - **设置页（参考 c001apk 的分类设置）**：外壳 AppBar 和桌面顶部都有设置入口，
-  手机按分类 push 详情页，桌面宽屏是左侧分类 + 右侧详情。分类只有 3 个：
-  外观（主题：跟随系统 / 浅色 / 深色，持久化）、搜索（历史开关、清空历史）、关于（版本、访客范围、图片/视频预览说明）。
+  手机按分类 push 详情页，桌面宽屏是左侧分类 + 右侧详情。包含账号（应用内密码登录、短信二次验证、官方网页备用入口、本地会话状态、退出）、外观、搜索、存储和关于。
   没有为不存在的功能放占位开关。
 - **Rexxar（不用签名）**：近期热门已接通，推荐是混合卡片（豆列卡和条目要按 type 分支渲染，
   代码里 `SubjectPosterCard` 已处理豆列 badge）。
@@ -153,8 +156,8 @@ v0.2 真机反馈的三批修复（https://github.com/fansa91/douya/releases/tag
 
 以下改动已随 v0.2 发布（https://github.com/fansa91/douya/releases/tag/v0.2，6 个产物：3 个 APK + 未签名 IPA + 未签名 macOS DMG + Windows ZIP；v0.2 首跑因 Windows 任务在 windows-latest 新版 MSVC 上编译 permission_handler_windows 失败，改固定 windows-2022 后重跑成功）：
 
-- **首页改成推荐**：发现页不再放正在热映，改成推荐分区（电影推荐 / 近期热门电影 / 热门剧集 / 热门图书 / 热门音乐），每个分区点“更多”进书影音的对应筛选。注意：App 自身的首页推荐流 `/elendil/recommend_feed` 不带参数时访客签名返回 200 但 0 条（toast 暂无更新），但 2026-10-31 复测发现加 `for_mobile=1` 后访客就有内容（第一页 9 条动态卡片，第二页 7 条，可 start/count 翻页、无总 total）；`/elendil/home_timeline`（动态）访客 400 确实需要登录。
-- **发现页接真正的首页推荐流**：发现页只有“推荐动态”，走 Frodo `/elendil/recommend_feed?for_mobile=1`（访客签名可用，见上条），卡片是话题 / 长评动态（作者头像 + 名称、类型角标、摘要、首图、评论数、转发数），按 20 条一页加载更多（响应无总条数，满页继续、短页即止）。点话题卡进小组话题详情页，点长评卡进长评详情页，其他类型回退到浏览器打开分享链接。
+- **首页改成推荐**：发现页不再放正在热映，改成推荐分区（电影推荐 / 近期热门电影 / 热门剧集 / 热门图书 / 热门音乐），每个分区点“更多”进书影音的对应筛选。访客签名下 `/elendil/recommend_feed` 不带参数返回 200 但 0 条；加 `for_mobile=1` 后访客可用。`/elendil/home_timeline` 访客返回 400，需要登录。新版 API 文档 §19 的第三方真实账号脚本记录：`for_mobile=1&count=5` 返回 `items=24`，响应数量不一定受 `count` 限制。
+- **发现页动态流**：未登录或会话尚未由 `/api/v2/~me` 核验时，使用访客 `/elendil/recommend_feed?for_mobile=1`；服务器核验成功后切换为登录态 `/elendil/home_timeline`。登录态动态继续复用只读卡片与详情跳转；当前仅在响应明确提供续页标志或 `total` 时继续分页，不依据 `count=5` 推断条数或是否还有下一页。退出登录后自动回到访客推荐流。
 - **书影音新增“推荐”分类**：原来发现页下面的推荐分区（电影推荐 / 近期热门电影 / 热门剧集 / 热门图书 / 热门音乐）整个搬到书影音，书影音默认打开就是这个分类：5 个分区上下叠起来，每个分区还是横向海报行，点“更多”不跳新页，直接把书影音本身切到该分区的分类 / 筛选；点海报进详情页。书影音原有的电影 / 剧集 / 图书 / 音乐 / 综艺分类和筛选都不变。
 - **帖子详情页加小组行**：话题详情的头部卡片下面加一行小组名（带小组图标，有 id 时带箭头）。小组来自详情接口的 `group` 对象（APK 话题流程模型里每个帖子都带小组对象，不是有的有、有的没有，2026-10-31 在 APK 里核过），点小组行进该小组的话题浏览页；接口没给小组时这一行直接不显示。
 - **桌面端布局优化（参考 c001apk，范围：首页 / 排行榜 / 书影音）**：新增共用的 `CenteredWidth`（居中限宽，默认 720）。首页推荐动态和排行榜的榜单列表、榜单详情列表在桌面端都居中在 720 宽内，不再横贯整个窗口（c001apk 阅读窗把正文居中在 680–760 宽的思路；首页是文字动态，不用 c001apk 那种多列图片卡片）；手机端因为限宽比屏幕宽，不受影响。书影音海报网格在桌面端整行限宽 1440 居中，列数改按约 240 海报宽推导（600 宽 2 列、1024 宽 4 列、1440 宽 5 列），不再是 4 / 5 列拉满任意窗口；推荐分类的分区行同样限宽 1440 居中。小组、设置、我的和条目详情页的桌面布局这次没动。
@@ -203,10 +206,9 @@ v0.2 真机反馈的三批修复（https://github.com/fansa91/douya/releases/tag
 - **启动器图标只是 logo 简单缩放**：四端启动图标已从 `assets/logo.png` 按各尺寸重做
   （Android mipmap / 自适应前景、iOS AppIcon、macOS AppIcon、Windows ICO），
   能装能认，但不是专门设计的自适应图标，后续可以再精修。
-- **访客版范围**：只读，不登录、不写标记、不关注、不点赞、不评论、不发动态、不看通知和豆邮。
-  `group/user/{id}/joined_groups` 在访客签名下实测返回 403，所以没有“我的小组”列表，
-  只有已知小组浏览。
-- **本次本地验证（Flutter 3.47.7）**：`flutter analyze` 无问题，完整 `flutter test` 共 245 项全部通过。
+- **写操作仍未实现**：登录仅用于建立本地会话和向 Frodo 读取登录态接口；douya 仍不写标记、不关注、不点赞、不评论、不发动态、不看通知和豆邮。
+  未登录时仍可访客浏览公开内容；`group/user/{id}/joined_groups` 在访客签名下实测返回 403，所以访客模式没有“我的小组”列表，只有已知小组浏览。
+- **本次 OAuth 默认映射改动的本地验证（Flutter 3.47.7）**：`flutter analyze` 无问题，完整 `flutter test` 共 307 项全部通过；另分别以 OAuth 专用和 Frodo API `--dart-define` 运行认证定向测试，均通过，确认 OAuth 专用值可覆盖默认映射、未提供时跟随 Frodo 值。文档 §18 的第三方真账号实测与 douya 自己的代码/平台验证严格区分；账号密码、短信保护、应用内 token 获取和 `/~me` 仍需由 douya 安装版验收。
   `test/layout_test.dart` 覆盖 599/600、899/900、1023/1024px 两侧的响应式边界。
   本次未在 Android / iOS 真机上验证；截图使用的临时 Linux runner 仅存在于 `/tmp/douya-shot`，未加入仓库。
 
@@ -231,7 +233,7 @@ Flutter 版本固定 `3.47.7`，Java 17：
 - 版本：`pubspec` 保持 `0.1.0+1` 不动，`--build-name` / `--build-number` 从 tag 和 run 号算，
   例如 tag `v0.1` 对应 build-name `0.1.0`。
 
-打 tag 前必须先设好的仓库 Secrets（Settings > Secrets and variables > Actions），共 6 个：
+打 tag 前必须先设好的仓库 Secrets（Settings > Secrets and variables > Actions）：
 
 | Secret | 用途 | 缺了会怎样 |
 |---|---|---|
@@ -239,8 +241,12 @@ Flutter 版本固定 `3.47.7`，Java 17：
 | `ANDROID_KEYSTORE_PASSWORD` | keystore 密码 | 直接失败，不 fallback |
 | `ANDROID_KEY_ALIAS` | keystore 别名 | 直接失败，不 fallback |
 | `ANDROID_KEY_PASSWORD` | key 密码 | 直接失败，不 fallback |
-| `DOUBAN_API_KEY` | Frodo 接口 key，进 `--dart-define` | 构建仍通过，但切真实仓库时会抛错 |
-| `DOUBAN_API_SECRET` | Frodo 签名 secret，进 `--dart-define` | 同上 |
+
+Frodo API key 和 HMAC secret 是公开、所有用户共享的 app 凭证，已设为源码默认值；客户端包含它们，任何人都可提取。它们不识别个人用户，不应当描述为个人账号密钥或需要保密的服务端密钥，也不需要在 CI 中配置。构建时仍可用 `--dart-define=DOUBAN_API_KEY=...` 和 `--dart-define=DOUBAN_API_SECRET=...` 显式覆盖。
+
+OAuth `client_id` / `client_secret` 默认分别映射到同一对 Frodo API key / HMAC secret；构建时可用 `--dart-define=DOUBAN_OAUTH_CLIENT_ID=...` 和 `--dart-define=DOUBAN_OAUTH_CLIENT_SECRET=...` 分别覆盖。发布工作流仅在对应 OAuth Secret 非空时传入覆盖参数，未配置时直接使用源码默认映射。所有这些移动端 OAuth 值都会打包进二进制并可被提取，不应视为长期保密的服务端密钥。
+
+如需替换默认映射，可选地在仓库 Secrets 中设置 `DOUBAN_OAUTH_CLIENT_ID` 和 `DOUBAN_OAUTH_CLIENT_SECRET`；未设置时仍使用 Frodo 共享默认值，不影响构建或应用内密码登录。
 
 **打第一个 tag 前必须先补齐的前提（平台工程已补齐，剩下的是 Secrets）：**
 
@@ -255,18 +261,14 @@ Flutter 版本固定 `3.47.7`，Java 17：
 
 ## 切换到真实接口
 
-真实接口凭证不要写进代码，不要提交到仓库。启动时用 `--dart-define` 传入：
+Frodo API key / HMAC secret 已作为公开 app 凭证写入源码默认值，并非个人账号密钥；客户端构建会包含它们，任何人都可提取。通常直接运行即可。只有需要替换默认值时才使用可选的 `--dart-define` 覆盖：
 
 ```sh
 flutter run \
-  --dart-define=DOUBAN_API_KEY=你的公开AppKey \
+  --dart-define=DOUBAN_API_KEY=替代的公开AppKey \
   --dart-define=DOUBAN_API_SECRET=对应的签名密钥
 ```
 
-然后把 `lib/main.dart` 里的仓库从 `FakeDoubanRepository()` 换成
-`RealDoubanRepository(DoubanClient())`。
+其中 Frodo API key/secret 用于访客 API 和 `/~me` 登录态核验；`DOUBAN_API_KEY` 还用于请求短信验证码。OAuth `client_id` / `client_secret` 默认分别映射到 `DOUBAN_API_KEY` / `DOUBAN_API_SECRET` 所解析出的值；需要独立值时可用 `--dart-define=DOUBAN_OAUTH_CLIENT_ID=...` 和 `--dart-define=DOUBAN_OAUTH_CLIENT_SECRET=...` 覆盖对应项。它们都是客户端内的公开共享凭证，不是个人账号密钥。图形验证码或接口异常时，仍可改用账号区的豆瓣官方网页登录备用入口。
 
-凭证来源：公开实现（douban-skill 的签名函数、Douya 的 FrodoService）
-里的 App 公共凭证，不要自己编，也不要把凭证提交到仓库。
-要进 CI 的话，值应放在仓库 Secrets 里（`DOUBAN_API_KEY` / `DOUBAN_API_SECRET`），
-再由工作流转成 `--dart-define`，不要写进 README 或代码。
+凭证来源：公开实现 [`douban-frodo-export.py`](https://github.com/daymade/claude-code-skills/blob/main/douban-skill/scripts/douban-frodo-export.py) 中的 app API key 与 HMAC secret。它们对所有客户端共享、可从 app 提取，不是个人账号密钥；CI 不需要为它们配置 Secrets。

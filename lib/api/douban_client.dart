@@ -1,54 +1,106 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart';
 
+import '../auth/douban_api_credentials.dart';
 import '../data/repository.dart';
 import '../models/models.dart';
 
-/// Live Frodo client. Credentials are NOT hard-coded here on purpose.
-/// Pass them with --dart-define=DOUBAN_API_KEY=... --dart-define=DOUBAN_API_SECRET=...
-const _apiKey = String.fromEnvironment('DOUBAN_API_KEY');
-const _apiSecret = String.fromEnvironment('DOUBAN_API_SECRET');
-
 class DoubanClient {
-  DoubanClient({Dio? dio})
-      : _dio = dio ??
+  DoubanClient({
+    Dio? dio,
+    FutureOr<String?> Function()? accessTokenProvider,
+    String? apiKey,
+    String? apiSecret,
+  })  : _dio = dio ??
             Dio(
               BaseOptions(
                 baseUrl: 'https://frodo.douban.com',
                 headers: const {
-                  'User-Agent': 'api-client/1 com.douban.frodo/7.0.0(1) Android/34 product/generic vendor/Google model/sdk_gphone64_arm64 rom/android network/wifi platform/mobile nd/1',
+                  'User-Agent':
+                      'api-client/1 com.douban.frodo/7.0.0(1) Android/34 product/generic vendor/Google model/sdk_gphone64_arm64 rom/android network/wifi platform/mobile nd/1',
                 },
               ),
-            );
+            ),
+        _accessTokenProvider = accessTokenProvider,
+        _apiKeyValue = apiKey ?? doubanApiKey,
+        _apiSecretValue = apiSecret ?? doubanApiSecret;
 
   final Dio _dio;
+  final FutureOr<String?> Function()? _accessTokenProvider;
+  final String _apiKeyValue;
+  final String _apiSecretValue;
+
+  Future<String?> _accessToken() async {
+    final token = (await _accessTokenProvider?.call())?.trim();
+    return token == null || token.isEmpty ? null : token;
+  }
+
+  String _signature(String path, String timestamp, String? accessToken) {
+    final encodedPath = Uri.encodeComponent(path);
+    final raw = accessToken == null
+        ? 'GET&$encodedPath&$timestamp'
+        : 'GET&$encodedPath&$accessToken&$timestamp';
+    return base64Encode(
+      Hmac(sha1, utf8.encode(_apiSecretValue)).convert(utf8.encode(raw)).bytes,
+    );
+  }
+
+  Map<String, String> _authorizationHeaders(String? accessToken) =>
+      accessToken == null ? const {} : {'Authorization': 'Bearer $accessToken'};
 
   /// Signed GET. Only the path is signed, never the query string.
-  /// Raw string: GET & url-encoded(path) & timestamp-seconds.
+  /// Guest raw string: GET & url-encoded(path) & timestamp-seconds.
+  /// Logged-in raw string: GET & url-encoded(path) & access-token & timestamp.
   /// A wrong signature returns code 996; a missing key returns code 131.
-  Future<Map<String, dynamic>> signedGet(String path, [Map<String, dynamic>? extra]) async {
-    if (_apiKey.isEmpty || _apiSecret.isEmpty) {
+  Future<Map<String, dynamic>> signedGet(
+    String path, [
+    Map<String, dynamic>? extra,
+  ]) =>
+      _signedGet(path, extra);
+
+  /// Authenticated-only Frodo GET. Unlike [signedGet], this refuses to fall
+  /// back to a guest signature when the verified-token provider has no token.
+  Future<Map<String, dynamic>> signedGetAuthenticated(
+    String path, [
+    Map<String, dynamic>? extra,
+  ]) async {
+    final accessToken = await _accessToken();
+    if (accessToken == null) {
+      throw StateError('A verified Douban session is required for $path.');
+    }
+    return _signedGet(path, extra, accessTokenOverride: accessToken);
+  }
+
+  Future<Map<String, dynamic>> _signedGet(
+    String path,
+    Map<String, dynamic>? extra, {
+    String? accessTokenOverride,
+  }) async {
+    if (_apiKeyValue.isEmpty || _apiSecretValue.isEmpty) {
       throw StateError(
-        'DOUBAN_API_KEY / DOUBAN_API_SECRET is empty. '
-        'Run with --dart-define=DOUBAN_API_KEY=... --dart-define=DOUBAN_API_SECRET=...',
+        'Frodo API credentials are empty. Remove any empty '
+        '--dart-define=DOUBAN_API_KEY or --dart-define=DOUBAN_API_SECRET '
+        'override, or provide a non-empty override.',
       );
     }
     final ts = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
-    final raw = 'GET&${Uri.encodeComponent(path)}&$ts';
-    final sig = base64Encode(
-      Hmac(sha1, utf8.encode(_apiSecret)).convert(utf8.encode(raw)).bytes,
-    );
+    final accessToken = accessTokenOverride ?? await _accessToken();
     final params = <String, dynamic>{
-      'apiKey': _apiKey,
+      'apiKey': _apiKeyValue,
       '_ts': ts,
-      '_sig': sig,
+      '_sig': _signature(path, ts, accessToken),
       'os_rom': 'android',
       ...?extra,
     };
-    final response = await _dio.get(path, queryParameters: params);
+    final response = await _dio.get(
+      path,
+      queryParameters: params,
+      options: Options(headers: _authorizationHeaders(accessToken)),
+    );
     final data = response.data;
     if (data is Map<String, dynamic>) return data;
     // recommendations returns a bare List, handled by the caller.
@@ -56,22 +108,33 @@ class DoubanClient {
   }
 
   Future<List<dynamic>> signedGetList(String path) async {
-    if (_apiKey.isEmpty || _apiSecret.isEmpty) {
-      throw StateError('DOUBAN_API_KEY / DOUBAN_API_SECRET is empty.');
+    if (_apiKeyValue.isEmpty || _apiSecretValue.isEmpty) {
+      throw StateError(
+        'Frodo API credentials are empty; check for an empty dart-define override.',
+      );
     }
     final ts = (DateTime.now().millisecondsSinceEpoch ~/ 1000).toString();
-    final raw = 'GET&${Uri.encodeComponent(path)}&$ts';
-    final sig = base64Encode(
-      Hmac(sha1, utf8.encode(_apiSecret)).convert(utf8.encode(raw)).bytes,
-    );
+    final accessToken = await _accessToken();
     final response = await _dio.get(
       path,
-      queryParameters: {'apiKey': _apiKey, '_ts': ts, '_sig': sig, 'os_rom': 'android'},
+      queryParameters: {
+        'apiKey': _apiKeyValue,
+        '_ts': ts,
+        '_sig': _signature(path, ts, accessToken),
+        'os_rom': 'android',
+      },
+      options: Options(headers: _authorizationHeaders(accessToken)),
     );
     final data = response.data;
     if (data is List) return data;
     throw StateError('Expected a List response for $path');
   }
+
+  /// Login identity check. Bearer + token-in-signature behavior was exercised
+  /// against a real Douban account by the supplied external test report; this
+  /// method itself has not been run by the douya app in this environment.
+  Future<Map<String, dynamic>> fetchCurrentUser({String? accessToken}) =>
+      _signedGet('/api/v2/~me', null, accessTokenOverride: accessToken);
 }
 
 /// Live implementation of the UI repository. Search is wired to the
@@ -107,9 +170,19 @@ class RealDoubanRepository implements DoubanRepository {
   /// network call instead of firing the same request twice.
   final Map<String, Future<dynamic>> _rexxarInflight = {};
 
-  static List<T> _parseList<T>(dynamic raw, T Function(Map<String, dynamic>) fromJson) {
+  @override
+  void clearTransientCache() {
+    _rexxarCache.clear();
+  }
+
+  static List<T> _parseList<T>(
+      dynamic raw, T Function(Map<String, dynamic>) fromJson) {
     if (raw is! List) return const [];
-    return raw.whereType<Map<String, dynamic>>().map(fromJson).toList().cast<T>();
+    return raw
+        .whereType<Map<String, dynamic>>()
+        .map(fromJson)
+        .toList()
+        .cast<T>();
   }
 
   /// Shared Rexxar (unsigned) request helper (verified 2026-11-21).
@@ -134,10 +207,13 @@ class RealDoubanRepository implements DoubanRepository {
     Duration? cacheTtl,
   }) async {
     final sortedKeys = params.keys.toList()..sort();
-    final key = '$referer|$path|${sortedKeys.map((k) => '$k=${params[k]}').join('&')}';
+    final key =
+        '$referer|$path|${sortedKeys.map((k) => '$k=${params[k]}').join('&')}';
     final now = DateTime.now();
     final cached = _rexxarCache[key];
-    if (cacheTtl != null && cached != null && now.difference(cached.fetchedAt) < cacheTtl) {
+    if (cacheTtl != null &&
+        cached != null &&
+        now.difference(cached.fetchedAt) < cacheTtl) {
       debugPrint('[rexxar] cache hit $path');
       return cached.data;
     }
@@ -170,15 +246,18 @@ class RealDoubanRepository implements DoubanRepository {
       '/api/v2/subject_collection/movie_showing/items',
       {'start': 0, 'count': 20},
     );
-    return _parseList(data['subject_collection_items'], (j) => Subject.fromJson(j));
+    return _parseList(
+        data['subject_collection_items'], (j) => Subject.fromJson(j));
   }
 
   @override
   Future<List<Subject>> fetchRecentHot() async {
     // Rexxar needs no signature; unsigned, via the shared helper.
-    final data = await _rexxarGet('subject/recent_hot/movie', {'start': 0, 'limit': 20});
+    final data =
+        await _rexxarGet('subject/recent_hot/movie', {'start': 0, 'limit': 20});
     if (data is Map<String, dynamic>) {
-      return _parseList(data['items'], (j) => Subject.fromJson(j, fallbackType: 'movie'));
+      return _parseList(
+          data['items'], (j) => Subject.fromJson(j, fallbackType: 'movie'));
     }
     return const [];
   }
@@ -190,25 +269,29 @@ class RealDoubanRepository implements DoubanRepository {
   // Frodo collections are signed; Rexxar collections / recent / recommend
   // are unsigned. Both collection shapes carry subject_collection_items
   // + total; recent/recommend carry items + total.
-  Future<BrowseResult> _frodoCollection(String name, int start, int count) async {
+  Future<BrowseResult> _frodoCollection(
+      String name, int start, int count) async {
     final data = await _client.signedGet(
       '/api/v2/subject_collection/$name/items',
       {'start': start, 'count': count},
     );
     return BrowseResult(
-      items: _parseList(data['subject_collection_items'], (j) => Subject.fromJson(j)),
+      items: _parseList(
+          data['subject_collection_items'], (j) => Subject.fromJson(j)),
       total: (data['total'] as num?)?.toInt() ?? 0,
     );
   }
 
-  Future<BrowseResult> _rexxarCollection(String name, int start, int count) async {
+  Future<BrowseResult> _rexxarCollection(
+      String name, int start, int count) async {
     final data = await _rexxarGet(
       'subject_collection/$name/items',
       {'start': start, 'count': count, 'items_only': 1, 'for_mobile': 1},
     );
     if (data is! Map<String, dynamic>) return const BrowseResult();
     return BrowseResult(
-      items: _parseList(data['subject_collection_items'], (j) => Subject.fromJson(j)),
+      items: _parseList(
+          data['subject_collection_items'], (j) => Subject.fromJson(j)),
       total: (data['total'] as num?)?.toInt() ?? 0,
     );
   }
@@ -220,15 +303,18 @@ class RealDoubanRepository implements DoubanRepository {
     );
     if (data is! Map<String, dynamic>) return const BrowseResult();
     return BrowseResult(
-      items: _parseList(data['items'], (j) => Subject.fromJson(j, fallbackType: type)),
+      items: _parseList(
+          data['items'], (j) => Subject.fromJson(j, fallbackType: type)),
       total: (data['total'] as num?)?.toInt() ?? 0,
     );
   }
 
   // Recommend endpoints mix subject items with chart/readlist cards;
   // only flat subject items (movie/tv/book/music with an id) are kept.
-  Future<BrowseResult> _rexxarRecommend(String type, int start, int count) async {
-    final data = await _rexxarGet('$type/recommend', {'start': start, 'count': count});
+  Future<BrowseResult> _rexxarRecommend(
+      String type, int start, int count) async {
+    final data =
+        await _rexxarGet('$type/recommend', {'start': start, 'count': count});
     if (data is! Map<String, dynamic>) return const BrowseResult();
     final raw = data['items'];
     if (raw is! List) return const BrowseResult();
@@ -244,7 +330,8 @@ class RealDoubanRepository implements DoubanRepository {
         })
         .map((j) => Subject.fromJson(j, fallbackType: type))
         .toList();
-    return BrowseResult(items: items, total: (data['total'] as num?)?.toInt() ?? items.length);
+    return BrowseResult(
+        items: items, total: (data['total'] as num?)?.toInt() ?? items.length);
   }
 
   /// Rexxar /movie/{name} (flat items + total, not
@@ -253,7 +340,8 @@ class RealDoubanRepository implements DoubanRepository {
   /// movie_showing here; movie_showing additionally requires loc_id
   /// and is left on the Frodo route in fetchBrowse.
   Future<BrowseResult> _rexxarMovie(String name, int start, int count) async {
-    final data = await _rexxarGet('movie/$name', {'start': start, 'count': count});
+    final data =
+        await _rexxarGet('movie/$name', {'start': start, 'count': count});
     if (data is! Map<String, dynamic>) return const BrowseResult();
     return BrowseResult(
       items: _parseList(data['items'], (j) => Subject.fromJson(j)),
@@ -262,7 +350,8 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<BrowseResult> fetchBrowse(String category, String filter, {int start = 0, int count = 20}) async {
+  Future<BrowseResult> fetchBrowse(String category, String filter,
+      {int start = 0, int count = 20}) async {
     switch ('$category/$filter') {
       case 'movie/showing':
         return _frodoCollection('movie_showing', start, count);
@@ -309,11 +398,17 @@ class RealDoubanRepository implements DoubanRepository {
     // (403 code 103). So the guest home is assembled from the verified
     // guest-usable recommendation sources below; one failing source
     // only drops its own section, never the whole home page.
-    Future<HomeSection?> section(String title, String category, String filter, int count) async {
+    Future<HomeSection?> section(
+        String title, String category, String filter, int count) async {
       try {
-        final result = await fetchBrowse(category, filter, start: 0, count: count);
+        final result =
+            await fetchBrowse(category, filter, start: 0, count: count);
         if (result.items.isEmpty) return null;
-        return HomeSection(title: title, items: result.items, category: category, filter: filter);
+        return HomeSection(
+            title: title,
+            items: result.items,
+            category: category,
+            filter: filter);
       } catch (_) {
         return null;
       }
@@ -336,7 +431,8 @@ class RealDoubanRepository implements DoubanRepository {
   /// probed 2026-10-31), and the old Future.wait over all 7 calls
   /// made those two detail pages fail outright. A missing section
   /// now shows its empty state instead of killing the whole page.
-  Future<Map<String, dynamic>> _safeGet(String path, [Map<String, dynamic>? params]) async {
+  Future<Map<String, dynamic>> _safeGet(String path,
+      [Map<String, dynamic>? params]) async {
     try {
       return await _client.signedGet(path, params);
     } catch (_) {
@@ -356,7 +452,8 @@ class RealDoubanRepository implements DoubanRepository {
   Future<SubjectDetail> fetchSubject(String type, String id) async {
     final detail = await _client.signedGet('/api/v2/$type/$id');
     final results = await Future.wait([
-      _safeGet('/api/v2/$type/$id/interests', {'status': 'done', 'start': 0, 'count': 10}),
+      _safeGet('/api/v2/$type/$id/interests',
+          {'status': 'done', 'start': 0, 'count': 10}),
       _safeGet('/api/v2/$type/$id/reviews', {'start': 0, 'count': 10}),
       _safeGet('/api/v2/$type/$id/photos', {'start': 0, 'count': 10}),
       _safeGetList('/api/v2/$type/$id/recommendations'),
@@ -384,7 +481,8 @@ class RealDoubanRepository implements DoubanRepository {
     return SubjectDetail(
       subject: Subject.fromJson(detail, fallbackType: type),
       // Frodo movie detail carries 'intro', not 'summary' (probe 2026-10-31).
-      summary: (detail['summary'] as String?) ?? (detail['intro'] as String?) ?? '',
+      summary:
+          (detail['summary'] as String?) ?? (detail['intro'] as String?) ?? '',
       trailers: _parseList(detail['trailers'], Trailer.fromJson),
       directors: ((detail['directors'] as List?) ?? []).map(nameOf).toList(),
       actors: ((detail['actors'] as List?) ?? []).map(nameOf).toList(),
@@ -396,7 +494,9 @@ class RealDoubanRepository implements DoubanRepository {
         ...((detail['singer'] as List?) ?? []).map(nameOf),
       ],
       episodesCount: (detail['episodes_count'] as num?)?.toInt() ?? 0,
-      episodesInfo: detail['episodes_info'] is String ? detail['episodes_info'] as String : '',
+      episodesInfo: detail['episodes_info'] is String
+          ? detail['episodes_info'] as String
+          : '',
       commentsTotal: (interests['total'] as num?)?.toInt() ?? 0,
       reviewsTotal: (reviews['total'] as num?)?.toInt() ?? 0,
       photosTotal: (photos['total'] as num?)?.toInt() ?? 0,
@@ -404,15 +504,23 @@ class RealDoubanRepository implements DoubanRepository {
       comments: _parseList(interests['interests'], ShortComment.fromJson),
       reviews: _parseList(reviews['reviews'], Review.fromJson),
       photos: _parseList(photos['photos'], Photo.fromJson),
-      recommendations: recommendations.whereType<Map<String, dynamic>>().map((j) => Subject.fromJson(j)).toList(),
+      recommendations: recommendations
+          .whereType<Map<String, dynamic>>()
+          .map((j) => Subject.fromJson(j))
+          .toList(),
       doulists: _parseList(doulists['doulists'], (j) => Subject.fromJson(j)),
       celebrities: _parseList(
-        [...(celebrities['directors'] as List? ?? []), ...(celebrities['actors'] as List? ?? [])],
+        [
+          ...(celebrities['directors'] as List? ?? []),
+          ...(celebrities['actors'] as List? ?? [])
+        ],
         Celebrity.fromJson,
       ),
       songs: _parseList(detail['songs'], Song.fromJson),
-      publisher: detail['publisher'] is String ? detail['publisher'] as String? : null,
-      pubdate: detail['pubdate'] is String ? detail['pubdate'] as String? : null,
+      publisher:
+          detail['publisher'] is String ? detail['publisher'] as String? : null,
+      pubdate:
+          detail['pubdate'] is String ? detail['pubdate'] as String? : null,
       media: ((detail['media'] as List?) ?? []).map((e) => '$e').toList(),
     );
   }
@@ -506,7 +614,8 @@ class RealDoubanRepository implements DoubanRepository {
     // top subject, words are plain suggestion strings. This replaces
     // the old Web j/subject_suggest, which had become unstable (empty
     // results / 403 code 008) in the 2026-10-31 recheck.
-    final data = await _client.signedGet('/api/v2/search/suggestion', {'q': query});
+    final data =
+        await _client.signedGet('/api/v2/search/suggestion', {'q': query});
     final words = (data['words'] as List?) ?? const [];
     return SuggestionResult(
       words: words.map((w) => '$w').toList(),
@@ -626,14 +735,18 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<AwardsResult> fetchAwards(String type, String id, {int start = 0, int count = 20}) async {
-    final data = await _client.signedGet('/api/v2/$type/$id/awards', {'start': start, 'count': count});
+  Future<AwardsResult> fetchAwards(String type, String id,
+      {int start = 0, int count = 20}) async {
+    final data = await _client.signedGet(
+        '/api/v2/$type/$id/awards', {'start': start, 'count': count});
     return parseAwards(data);
   }
 
   @override
-  Future<CelebrityPhotosResult> fetchCelebrityPhotos(String id, {int start = 0, int count = 20}) async {
-    final data = await _client.signedGet('/api/v2/celebrity/$id/photos', {'start': start, 'count': count});
+  Future<CelebrityPhotosResult> fetchCelebrityPhotos(String id,
+      {int start = 0, int count = 20}) async {
+    final data = await _client.signedGet(
+        '/api/v2/celebrity/$id/photos', {'start': start, 'count': count});
     return parseCelebrityPhotos(data);
   }
 
@@ -649,7 +762,11 @@ class RealDoubanRepository implements DoubanRepository {
     // Rexxar /movie/movie_showing (unsigned, guest 200, 2026-11-21).
     // loc_id is required by the server. The movie referer matches
     // the probe; playable is only honoured as the string 'true'.
-    final params = <String, dynamic>{'loc_id': locId, 'start': start, 'count': count};
+    final params = <String, dynamic>{
+      'loc_id': locId,
+      'start': start,
+      'count': count
+    };
     if (sort != null) params['sort'] = sort;
     if (playable) params['playable'] = 'true';
     if (scoreRange != null) params['score_range'] = scoreRange;
@@ -691,19 +808,23 @@ class RealDoubanRepository implements DoubanRepository {
     if (contents is! Map<String, dynamic>) return const SearchContentResult();
     final items = contents['items'];
     if (items is! List) return const SearchContentResult();
-    final parsedItems = items.whereType<Map<String, dynamic>>().map((item) {
-      final target = item['target'];
-      final t = target is Map<String, dynamic> ? target : item;
-      final targetId = item['target_id'] ?? t['id'] ?? '';
-      return SearchContentItem(
-        id: '$targetId',
-        title: (t['title'] as String?) ?? (t['name'] as String?) ?? '',
-        subtitle: (t['card_subtitle'] as String?) ?? '',
-        targetType: (item['target_type'] as String?) ??
-            (t['target_type'] as String?) ??
-            '',
-      );
-    }).where((item) => item.title.isNotEmpty).toList();
+    final parsedItems = items
+        .whereType<Map<String, dynamic>>()
+        .map((item) {
+          final target = item['target'];
+          final t = target is Map<String, dynamic> ? target : item;
+          final targetId = item['target_id'] ?? t['id'] ?? '';
+          return SearchContentItem(
+            id: '$targetId',
+            title: (t['title'] as String?) ?? (t['name'] as String?) ?? '',
+            subtitle: (t['card_subtitle'] as String?) ?? '',
+            targetType: (item['target_type'] as String?) ??
+                (t['target_type'] as String?) ??
+                '',
+          );
+        })
+        .where((item) => item.title.isNotEmpty)
+        .toList();
     return SearchContentResult(
       items: parsedItems,
       total: _asInt(contents['total'] ?? data['total']),
@@ -731,7 +852,8 @@ class RealDoubanRepository implements DoubanRepository {
     final topicsRaw = data['topics'];
     final groups = <SearchGroup>[];
     if (groupsRaw is Map<String, dynamic> && groupsRaw['items'] is List) {
-      for (final item in (groupsRaw['items'] as List).whereType<Map<String, dynamic>>()) {
+      for (final item
+          in (groupsRaw['items'] as List).whereType<Map<String, dynamic>>()) {
         final target = item['target'];
         final t = target is Map<String, dynamic> ? target : item;
         final id = '${item['target_id'] ?? t['id'] ?? ''}';
@@ -741,7 +863,8 @@ class RealDoubanRepository implements DoubanRepository {
     }
     final topics = <SearchContentItem>[];
     if (topicsRaw is Map<String, dynamic> && topicsRaw['items'] is List) {
-      for (final item in (topicsRaw['items'] as List).whereType<Map<String, dynamic>>()) {
+      for (final item
+          in (topicsRaw['items'] as List).whereType<Map<String, dynamic>>()) {
         final target = item['target'];
         final t = target is Map<String, dynamic> ? target : item;
         final title = (t['abstract'] as String?) ?? '';
@@ -759,12 +882,10 @@ class RealDoubanRepository implements DoubanRepository {
     return SearchGroupResult(
       groups: groups,
       topics: topics,
-      groupsTotal: groupsRaw is Map<String, dynamic>
-          ? _asInt(groupsRaw['total'])
-          : 0,
-      topicsTotal: topicsRaw is Map<String, dynamic>
-          ? _asInt(topicsRaw['total'])
-          : 0,
+      groupsTotal:
+          groupsRaw is Map<String, dynamic> ? _asInt(groupsRaw['total']) : 0,
+      topicsTotal:
+          topicsRaw is Map<String, dynamic> ? _asInt(topicsRaw['total']) : 0,
     );
   }
 
@@ -794,7 +915,10 @@ class RealDoubanRepository implements DoubanRepository {
       if (id.isEmpty) continue;
       users.add(SearchUser(
         id: id,
-        name: (t['name'] as String?) ?? (t['display_name'] as String?) ?? (t['uid'] as String?) ?? '',
+        name: (t['name'] as String?) ??
+            (t['display_name'] as String?) ??
+            (t['uid'] as String?) ??
+            '',
         avatar: t['avatar'] as String?,
         abstractText: (t['abstract'] as String?) ?? '',
       ));
@@ -872,9 +996,11 @@ class RealDoubanRepository implements DoubanRepository {
   /// plus the API's total. Entries without a usable group are
   /// dropped. Fixture: test/fixtures/group_explore.json (real
   /// response, 2026-11-21).
-  static RecommendedGroupsResult _parseGroupsModule(Map<String, dynamic> module) {
+  static RecommendedGroupsResult _parseGroupsModule(
+      Map<String, dynamic> module) {
     final groups = _parseList(module['groups'], RecommendedGroup.fromJson)
-        .where((entry) => entry.group.id.isNotEmpty && entry.group.name.isNotEmpty)
+        .where(
+            (entry) => entry.group.id.isNotEmpty && entry.group.name.isNotEmpty)
         .toList();
     return RecommendedGroupsResult(
       groups: groups,
@@ -926,9 +1052,12 @@ class RealDoubanRepository implements DoubanRepository {
   /// Parses just the groups module of a /group/explore response into
   /// one page of the "更多小组" list. Lenient: a missing module yields
   /// an empty page, never a throw.
-  static RecommendedGroupsResult parseRecommendedGroups(Map<String, dynamic> data) {
+  static RecommendedGroupsResult parseRecommendedGroups(
+      Map<String, dynamic> data) {
     final feed = data['feed'];
-    if (feed is! List) return const RecommendedGroupsResult(groups: [], total: 0);
+    if (feed is! List) {
+      return const RecommendedGroupsResult(groups: [], total: 0);
+    }
     for (final module in feed.whereType<Map<String, dynamic>>()) {
       if (module['type'] == 'groups') return _parseGroupsModule(module);
     }
@@ -952,7 +1081,8 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<RecommendedGroupsResult> fetchRecommendedGroups({int start = 0, int count = 20}) async {
+  Future<RecommendedGroupsResult> fetchRecommendedGroups(
+      {int start = 0, int count = 20}) async {
     // The groups module of the same /group/explore request, paged by
     // start/count. Pages overlap (5 of 20 shared between page 1 and
     // page 2 in the 2026-11-21 probe), so the UI dedupes by group id.
@@ -962,7 +1092,9 @@ class RealDoubanRepository implements DoubanRepository {
       referer: _mReferer,
       cacheTtl: const Duration(minutes: 5),
     );
-    if (data is! Map<String, dynamic>) return const RecommendedGroupsResult(groups: [], total: 0);
+    if (data is! Map<String, dynamic>) {
+      return const RecommendedGroupsResult(groups: [], total: 0);
+    }
     return parseRecommendedGroups(data);
   }
 
@@ -974,20 +1106,25 @@ class RealDoubanRepository implements DoubanRepository {
   static List<RankBoard> parseRankBoards(Map<String, dynamic> data) {
     final boards = data['subject_collection_boards'];
     if (boards is! List) return const [];
-    return boards.whereType<Map<String, dynamic>>().map((b) {
-      final sc = b['subject_collection'];
-      if (sc is! Map<String, dynamic>) return null;
-      final board = RankBoard.fromJson(sc);
-      if (board.id.isEmpty || board.name.isEmpty) return null;
-      return RankBoard(
-        id: board.id,
-        name: board.name,
-        description: board.description,
-        subjectCount: board.subjectCount,
-        showRank: board.showRank,
-        previewSubjects: _parseList(b['subjects'], (j) => Subject.fromJson(j)),
-      );
-    }).whereType<RankBoard>().toList();
+    return boards
+        .whereType<Map<String, dynamic>>()
+        .map((b) {
+          final sc = b['subject_collection'];
+          if (sc is! Map<String, dynamic>) return null;
+          final board = RankBoard.fromJson(sc);
+          if (board.id.isEmpty || board.name.isEmpty) return null;
+          return RankBoard(
+            id: board.id,
+            name: board.name,
+            description: board.description,
+            subjectCount: board.subjectCount,
+            showRank: board.showRank,
+            previewSubjects:
+                _parseList(b['subjects'], (j) => Subject.fromJson(j)),
+          );
+        })
+        .whereType<RankBoard>()
+        .toList();
   }
 
   @override
@@ -1006,7 +1143,8 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<BrowseResult> fetchBoardItems(String boardId, {int start = 0, int count = 20}) async {
+  Future<BrowseResult> fetchBoardItems(String boardId,
+      {int start = 0, int count = 20}) async {
     // Rexxar /subject_collection/{boardId}/items (unsigned, guest
     // 200, 2026-10-31), called exactly as probed: start/count only,
     // no items_only/for_mobile extras. Items carry rank/rank_value,
@@ -1018,7 +1156,8 @@ class RealDoubanRepository implements DoubanRepository {
     );
     if (data is! Map<String, dynamic>) return const BrowseResult();
     return BrowseResult(
-      items: _parseList(data['subject_collection_items'], (j) => Subject.fromJson(j)),
+      items: _parseList(
+          data['subject_collection_items'], (j) => Subject.fromJson(j)),
       total: (data['total'] as num?)?.toInt() ?? 0,
     );
   }
@@ -1036,14 +1175,20 @@ class RealDoubanRepository implements DoubanRepository {
     // Referer matches the probe (m.douban.com). playable is only
     // honoured as the string 'true'; playable=1 leaves the total
     // unchanged, so it is omitted entirely when off.
-    final params = <String, dynamic>{'q': q, 'sort': sort, 'start': start, 'count': count};
+    final params = <String, dynamic>{
+      'q': q,
+      'sort': sort,
+      'start': start,
+      'count': count
+    };
     if (playable) params['playable'] = 'true';
     final data = await _rexxarGet('$endpoint/tag', params, referer: _mReferer);
     if (data is! Map<String, dynamic>) return const TagSearchResult();
     return TagSearchResult(
       items: _parseList(
         data['data'],
-        (j) => Subject.fromJson(j, fallbackType: endpoint == 'tv' ? 'tv' : 'movie'),
+        (j) => Subject.fromJson(j,
+            fallbackType: endpoint == 'tv' ? 'tv' : 'movie'),
       ),
       total: (data['total'] as num?)?.toInt() ?? 0,
       groups: _parseList(data['tags'], TagGroup.fromJson),
@@ -1052,7 +1197,8 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<PhotoListResult> fetchSubjectPhotos(String type, String id, {int start = 0, int count = 20}) async {
+  Future<PhotoListResult> fetchSubjectPhotos(String type, String id,
+      {int start = 0, int count = 20}) async {
     final data = await _client.signedGet(
       '/api/v2/$type/$id/photos',
       {'start': start, 'count': count},
@@ -1074,13 +1220,36 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
+  Future<FeedResult> fetchHomeTimeline({int start = 0, int count = 5}) async {
+    final params = <String, dynamic>{'for_mobile': 1, 'count': count};
+    if (start > 0) params['start'] = start;
+    final data = await _client.signedGetAuthenticated(
+      '/api/v2/elendil/home_timeline',
+      params,
+    );
+    final items = _parseList(data['items'], FeedItem.fromJson);
+    final rawHasMore = data['has_more'] ?? data['has_next'] ?? data['hasMore'];
+    final explicitHasMore = rawHasMore == true ||
+        rawHasMore == 1 ||
+        '$rawHasMore'.toLowerCase() == 'true' ||
+        '$rawHasMore' == '1';
+    final total = int.tryParse('${data['total'] ?? ''}');
+    final hasMore = rawHasMore != null
+        ? explicitHasMore
+        : total != null && start + items.length < total;
+    return FeedResult(items: items, hasMore: hasMore);
+  }
+
+  @override
   Future<List<GroupTopic>> fetchGroupTopics(String groupId) async {
-    final result = await fetchGroupTopicsPaged(groupId, 'new', start: 0, count: 20);
+    final result =
+        await fetchGroupTopicsPaged(groupId, 'new', start: 0, count: 20);
     return result.items;
   }
 
   @override
-  Future<TopicListResult> fetchGroupTopicsPaged(String groupId, String sort, {int start = 0, int count = 20}) async {
+  Future<TopicListResult> fetchGroupTopicsPaged(String groupId, String sort,
+      {int start = 0, int count = 20}) async {
     final data = await _client.signedGet(
       '/api/v2/group/$groupId/topics',
       {'sortby': sort, 'start': start, 'count': count},
@@ -1098,7 +1267,8 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<TopicCommentsResult> fetchTopicComments(String topicId, {int start = 0, int count = 20}) async {
+  Future<TopicCommentsResult> fetchTopicComments(String topicId,
+      {int start = 0, int count = 20}) async {
     final data = await _client.signedGet(
       '/api/v2/group/topic/$topicId/comments',
       {'start': start, 'count': count},
@@ -1106,7 +1276,8 @@ class RealDoubanRepository implements DoubanRepository {
     return TopicCommentsResult(
       comments: _parseList(data['comments'], TopicComment.fromJson),
       total: (data['total'] as num?)?.toInt() ?? 0,
-      popularComments: _parseList(data['popular_comments'], TopicComment.fromJson),
+      popularComments:
+          _parseList(data['popular_comments'], TopicComment.fromJson),
     );
   }
 
@@ -1118,22 +1289,29 @@ class RealDoubanRepository implements DoubanRepository {
     ]);
     final detail = results[0] as Map<String, dynamic>;
     final commentsPage = results[1] as TopicCommentsResult;
-    final group = detail['group'] is Map<String, dynamic> ? detail['group'] as Map<String, dynamic> : null;
+    final group = detail['group'] is Map<String, dynamic>
+        ? detail['group'] as Map<String, dynamic>
+        : null;
     final rawContent = (detail['content'] as String?) ?? '';
     // Pictures: the structured photos array first; the <img> URLs
     // embedded in the HTML content are the same images (verified
     // 2026-10-31) and serve as fallback when the array is empty.
     var photos = _parseList(detail['photos'], (j) => Photo.fromJson(j));
     if (photos.isEmpty) {
-      photos = htmlImageUrls(rawContent).map((src) => Photo(id: '', url: src)).toList();
+      photos = htmlImageUrls(rawContent)
+          .map((src) => Photo(id: '', url: src))
+          .toList();
     }
     String? videoUrl;
     String? videoCoverUrl;
     String? videoDuration;
     final videoInfo = detail['video_info'];
     if (videoInfo is Map<String, dynamic>) {
-      videoUrl = videoInfo['video_url'] as String? ?? videoInfo['play_url'] as String? ?? videoInfo['url'] as String?;
-      videoCoverUrl = videoInfo['cover_url'] as String? ?? videoInfo['cover'] as String?;
+      videoUrl = videoInfo['video_url'] as String? ??
+          videoInfo['play_url'] as String? ??
+          videoInfo['url'] as String?;
+      videoCoverUrl =
+          videoInfo['cover_url'] as String? ?? videoInfo['cover'] as String?;
       final duration = videoInfo['video_duration'] ?? videoInfo['duration'];
       videoDuration = duration == null ? null : '$duration';
     } else if (videoInfo is String && videoInfo.isNotEmpty) {
@@ -1162,7 +1340,8 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<CommentListResult> fetchSubjectComments(String type, String id, {int start = 0, int count = 20}) async {
+  Future<CommentListResult> fetchSubjectComments(String type, String id,
+      {int start = 0, int count = 20}) async {
     final data = await _client.signedGet(
       '/api/v2/$type/$id/interests',
       {'status': 'done', 'start': start, 'count': count},
@@ -1174,7 +1353,8 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<ReviewListResult> fetchSubjectReviews(String type, String id, {int start = 0, int count = 20}) async {
+  Future<ReviewListResult> fetchSubjectReviews(String type, String id,
+      {int start = 0, int count = 20}) async {
     final data = await _client.signedGet(
       '/api/v2/$type/$id/reviews',
       {'start': start, 'count': count},
@@ -1207,8 +1387,10 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<CelebrityWorksResult> fetchCelebrityWorks(String id, {int start = 0, int count = 20}) async {
-    final data = await _client.signedGet('/api/v2/celebrity/$id/works', {'start': start, 'count': count});
+  Future<CelebrityWorksResult> fetchCelebrityWorks(String id,
+      {int start = 0, int count = 20}) async {
+    final data = await _client.signedGet(
+        '/api/v2/celebrity/$id/works', {'start': start, 'count': count});
     return CelebrityWorksResult(
       // Pages overlap by one entry (probed 2026-11-21: start=0 and
       // start=20 share one work), so callers dedupe by subject id.

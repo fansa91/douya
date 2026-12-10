@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../auth/douban_account_controller.dart';
 import 'breakpoints.dart';
 import '../data/repository.dart';
 import 'browse_page.dart';
@@ -54,9 +55,11 @@ void requestDiscoverRefresh() {
 /// Pages themselves only receive the repository; they do not branch
 /// on width except for grid density / master-detail, which is local.
 class AdaptiveScaffold extends StatefulWidget {
-  const AdaptiveScaffold({super.key, required this.repository});
+  const AdaptiveScaffold(
+      {super.key, required this.repository, this.accountController});
 
   final DoubanRepository repository;
+  final DoubanAccountController? accountController;
 
   @override
   State<AdaptiveScaffold> createState() => _AdaptiveScaffoldState();
@@ -91,7 +94,11 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
         return UserPage(repository: widget.repository);
       case 0:
       default:
-        return HomePage(repository: widget.repository, refreshListenable: discoverRefresh);
+        return HomePage(
+          repository: widget.repository,
+          refreshListenable: discoverRefresh,
+          accountController: widget.accountController,
+        );
     }
   }
 
@@ -118,7 +125,37 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
 
   void _openSettings() {
     Navigator.of(context).push(
-      MaterialPageRoute(builder: (_) => const SettingsPage()),
+      MaterialPageRoute(
+        builder: (_) => SettingsPage(
+          onClearTransientCache: widget.repository.clearTransientCache,
+          accountController: widget.accountController,
+        ),
+      ),
+    );
+  }
+
+  Widget _accountStatusChip() {
+    final controller = widget.accountController;
+    if (controller == null) return const Chip(label: Text('访客模式'));
+    return ListenableBuilder(
+      listenable: controller,
+      builder: (context, _) {
+        final session = controller.session;
+        final label = controller.isLoading
+            ? '检查登录状态'
+            : controller.errorMessage != null
+                ? '登录状态未知'
+                : session == null
+                    ? '访客模式'
+                    : controller.isRefreshingSession
+                        ? '正在续期登录'
+                        : session.isExpiredAt(DateTime.now().toUtc())
+                            ? '本地会话已过期'
+                            : controller.isSessionVerified
+                                ? '豆瓣登录已验证'
+                                : '本地会话待验证';
+        return Chip(label: Text(label));
+      },
     );
   }
 
@@ -126,7 +163,8 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
   Widget build(BuildContext context) {
     return LayoutBuilder(
       builder: (context, constraints) {
-        final isMobile = Breakpoints.of(constraints.maxWidth) == WindowSize.compact;
+        final isMobile =
+            Breakpoints.of(constraints.maxWidth) == WindowSize.compact;
         final body = _body();
         if (isMobile) {
           return Scaffold(
@@ -136,8 +174,11 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
                 key: const ValueKey('adaptiveScaffoldMobilePageTitle'),
               ),
               actions: [
-                IconButton(icon: const Icon(Icons.search), onPressed: _openSearch),
-                IconButton(icon: const Icon(Icons.settings_outlined), onPressed: _openSettings),
+                IconButton(
+                    icon: const Icon(Icons.search), onPressed: _openSearch),
+                IconButton(
+                    icon: const Icon(Icons.settings_outlined),
+                    onPressed: _openSettings),
               ],
             ),
             body: body,
@@ -146,7 +187,8 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
               onDestinationSelected: _selectDestination,
               destinations: [
                 for (var i = 0; i < _labels.length; i++)
-                  NavigationDestination(icon: Icon(_icons[i]), label: _labels[i]),
+                  NavigationDestination(
+                      icon: Icon(_icons[i]), label: _labels[i]),
               ],
             ),
           );
@@ -166,16 +208,21 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
                 extended: extended,
                 selectedIndex: _index,
                 onDestinationSelected: _selectDestination,
-                labelType: extended || shortHeight ? NavigationRailLabelType.none : NavigationRailLabelType.all,
+                labelType: extended || shortHeight
+                    ? NavigationRailLabelType.none
+                    : NavigationRailLabelType.all,
                 leading: shortHeight
-                    ? const Text('douya', style: TextStyle(fontWeight: FontWeight.bold))
+                    ? const Text('douya',
+                        style: TextStyle(fontWeight: FontWeight.bold))
                     : const Padding(
                         padding: EdgeInsets.symmetric(vertical: 16),
-                        child: Text('douya', style: TextStyle(fontWeight: FontWeight.bold)),
+                        child: Text('douya',
+                            style: TextStyle(fontWeight: FontWeight.bold)),
                       ),
                 destinations: [
                   for (var i = 0; i < _labels.length; i++)
-                    NavigationRailDestination(icon: Icon(_icons[i]), label: Text(_labels[i])),
+                    NavigationRailDestination(
+                        icon: Icon(_icons[i]), label: Text(_labels[i])),
                 ],
               ),
               const VerticalDivider(width: 1),
@@ -188,7 +235,8 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
                         children: [
                           Text(
                             _labels[_index],
-                            key: const ValueKey('adaptiveScaffoldDesktopPageTitle'),
+                            key: const ValueKey(
+                                'adaptiveScaffoldDesktopPageTitle'),
                             style: Theme.of(context).textTheme.titleLarge,
                           ),
                           const SizedBox(width: 24),
@@ -202,14 +250,15 @@ class _AdaptiveScaffoldState extends State<AdaptiveScaffold> {
                                   hintText: '搜索电影、图书、音乐、小组…',
                                   prefixIcon: Icon(Icons.search),
                                   border: OutlineInputBorder(
-                                    borderRadius: BorderRadius.all(Radius.circular(999)),
+                                    borderRadius:
+                                        BorderRadius.all(Radius.circular(999)),
                                   ),
                                 ),
                               ),
                             ),
                           ),
                           const SizedBox(width: 12),
-                          const Chip(label: Text('访客模式')),
+                          _accountStatusChip(),
                           if (_index == 0) ...[
                             const SizedBox(width: 8),
                             IconButton(

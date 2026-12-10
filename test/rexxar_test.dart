@@ -170,6 +170,17 @@ void main() {
       expect(again.length, 3);
     });
 
+    test('clearing transient cache makes the next identical request hit the network', () async {
+      await repo.fetchHotGroups();
+      expect(adapter.calls, 1);
+
+      repo.clearTransientCache();
+      final refreshed = await repo.fetchHotGroups();
+
+      expect(adapter.calls, 2);
+      expect(refreshed.length, 3);
+    });
+
     test('a wrong-shaped response returns an empty list', () async {
       adapter.body = '{}';
       expect(await repo.fetchHotGroups(), isEmpty);

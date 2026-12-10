@@ -5,17 +5,46 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import 'api/douban_client.dart';
+import 'auth/douban_api_credentials.dart';
+import 'auth/douban_account_controller.dart';
+import 'auth/douban_auth_client.dart';
+import 'auth/douban_login_callback.dart';
+import 'auth/douban_login_flow.dart';
+import 'auth/douban_session.dart';
 import 'data/fake_repository.dart';
 import 'data/local_lists.dart';
 import 'data/repository.dart';
 import 'data/settings.dart';
 import 'ui/adaptive_scaffold.dart';
+import 'ui/douban_login_callback_page.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await SettingsStore.instance.init();
   await LocalLists.instance.init();
-  runApp(const DouyaApp());
+  final hasApiKeys = doubanApiKey.isNotEmpty && doubanApiSecret.isNotEmpty;
+  final sessionStorage = FlutterSecureDoubanSessionStorage();
+  final authClient = DoubanAuthClient(
+    storage: sessionStorage,
+    credentials: const DoubanOAuthCredentials.fromEnvironment(),
+  );
+  late final DoubanAccountController accountController;
+  final doubanClient = DoubanClient(
+    accessTokenProvider: () => accountController.getAccessTokenForApi(),
+  );
+  accountController = DoubanAccountController(
+    loginFlow: DoubanLoginFlow(storage: sessionStorage),
+    authClient: authClient,
+    loadCurrentUser: hasApiKeys
+        ? (accessToken) =>
+            doubanClient.fetchCurrentUser(accessToken: accessToken)
+        : null,
+  );
+  await accountController.load();
+  runApp(DouyaApp(
+    accountController: accountController,
+    doubanClient: doubanClient,
+  ));
 }
 
 /// Desktop mouse drag for every scrollable. The framework's
@@ -39,22 +68,40 @@ class AppScrollBehavior extends MaterialScrollBehavior {
       };
 }
 
-/// Repository selection, decided by whether keys were passed in:
-///   keys present (--dart-define, e.g. the CI release build, whose
-///     secrets feed them) -> RealDoubanRepository, live network data
-///   keys absent (local run without --dart-define) -> FakeDoubanRepository,
-///     offline sample data, no network calls
+/// Repository selection uses the public Frodo app credentials by default:
+///   non-empty defaults/overrides -> RealDoubanRepository, live network data
+///   an explicitly empty key or secret override -> FakeDoubanRepository
+///     (offline sample data)
 /// This is why the v0.1 Android APK never hit the network even though
 /// INTERNET was already declared: it was hard-wired to Fake. From v0.2
-/// on, a release build with keys actually uses the APIs it ships with.
+/// on, builds use the APIs shipped with the app unless explicitly disabled.
 class DouyaApp extends StatelessWidget {
-  const DouyaApp({super.key});
+  const DouyaApp({super.key, this.accountController, this.doubanClient});
+
+  final DoubanAccountController? accountController;
+  final DoubanClient? doubanClient;
 
   @override
   Widget build(BuildContext context) {
-    final hasKeys = const String.fromEnvironment('DOUBAN_API_KEY').isNotEmpty &&
-        const String.fromEnvironment('DOUBAN_API_SECRET').isNotEmpty;
-    final DoubanRepository repository = hasKeys ? RealDoubanRepository(DoubanClient()) : const FakeDoubanRepository();
+    final hasKeys = doubanApiKey.isNotEmpty && doubanApiSecret.isNotEmpty;
+    final client = doubanClient ??
+        DoubanClient(
+          accessTokenProvider: () => accountController?.getAccessTokenForApi(),
+        );
+    final DoubanRepository repository =
+        hasKeys ? RealDoubanRepository(client) : const FakeDoubanRepository();
+    Widget home() => AdaptiveScaffold(
+          repository: repository,
+          accountController: accountController,
+        );
+    Route<void> callbackRoute(Uri uri, RouteSettings settings) =>
+        MaterialPageRoute<void>(
+          settings: settings,
+          builder: (_) => DoubanLoginCallbackPage(
+            uri: uri,
+            accountController: accountController!,
+          ),
+        );
     return AnimatedBuilder(
       animation: SettingsStore.instance,
       builder: (context, _) => DynamicColorBuilder(
@@ -81,11 +128,34 @@ class DouyaApp extends StatelessWidget {
             debugShowCheckedModeBanner: false,
             scrollBehavior: const AppScrollBehavior(),
             navigatorKey: appNavigatorKey,
+            onGenerateInitialRoutes: (initialRouteName) {
+              final routes = <Route<void>>[
+                MaterialPageRoute<void>(builder: (_) => home()),
+              ];
+              final callbackUri =
+                  DoubanLoginCallback.uriFromFlutterRoute(initialRouteName);
+              if (callbackUri != null && accountController != null) {
+                routes.add(callbackRoute(
+                  callbackUri,
+                  RouteSettings(name: initialRouteName),
+                ));
+              }
+              return routes;
+            },
+            onGenerateRoute: (settings) {
+              final callbackUri =
+                  DoubanLoginCallback.uriFromFlutterRoute(settings.name);
+              if (callbackUri == null || accountController == null) return null;
+              return callbackRoute(callbackUri, settings);
+            },
+            onUnknownRoute: (_) =>
+                MaterialPageRoute<void>(builder: (_) => home()),
             theme: ThemeData(
               colorScheme: lightScheme,
               // The paper background is douya's own look; it only
               // applies to the seed-color theme, not the dynamic one.
-              scaffoldBackgroundColor: useDynamic ? null : const Color(0xFFF7F5F0),
+              scaffoldBackgroundColor:
+                  useDynamic ? null : const Color(0xFFF7F5F0),
               useMaterial3: true,
             ),
             darkTheme: ThemeData(
@@ -102,10 +172,10 @@ class DouyaApp extends StatelessWidget {
             // fullscreen, so Esc there exits fullscreen first.
             builder: (context, child) => CallbackShortcuts(
               bindings: {
-                const SingleActivator(LogicalKeyboardKey.slash):
-                    () => openSearchPage(repository),
-                const SingleActivator(LogicalKeyboardKey.escape):
-                    () => appNavigatorKey.currentState?.maybePop(),
+                const SingleActivator(LogicalKeyboardKey.slash): () =>
+                    openSearchPage(repository),
+                const SingleActivator(LogicalKeyboardKey.escape): () =>
+                    appNavigatorKey.currentState?.maybePop(),
                 const SingleActivator(LogicalKeyboardKey.keyR, control: true):
                     requestDiscoverRefresh,
                 const SingleActivator(LogicalKeyboardKey.keyR, meta: true):
@@ -118,7 +188,7 @@ class DouyaApp extends StatelessWidget {
                 child: child ?? const SizedBox.shrink(),
               ),
             ),
-            home: AdaptiveScaffold(repository: repository),
+            home: home(),
           );
         },
       ),

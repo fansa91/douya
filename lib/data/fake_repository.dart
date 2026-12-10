@@ -7,6 +7,9 @@ import 'repository.dart';
 class FakeDoubanRepository implements DoubanRepository {
 const FakeDoubanRepository();
 
+@override
+void clearTransientCache() {}
+
 static const _shawshank = Subject(
 id: '1292052',
 type: 'movie',
@@ -469,6 +472,10 @@ Future<FeedResult> fetchRecommendFeed({int start = 0, int count = 20}) async {
     ],
   );
 }
+
+@override
+Future<FeedResult> fetchHomeTimeline({int start = 0, int count = 5}) =>
+    fetchRecommendFeed(start: start, count: count);
 
 @override
 Future<ReviewDetail> fetchReview(String reviewId) async {

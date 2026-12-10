@@ -38,6 +38,10 @@ class TopicCommentsResult {
 /// The only data surface the UI depends on. Swap the implementation
 /// in main.dart to switch between fake UI data and the live Frodo client.
 abstract class DoubanRepository {
+  /// Drops short-lived, reconstructible data kept in memory. In-flight
+  /// requests are not cancelled and local user data is never touched.
+  void clearTransientCache();
+
   Future<List<Subject>> fetchHot();
   Future<List<Subject>> fetchRecentHot();
   Future<List<Subject>> fetchTrending();
@@ -72,6 +76,10 @@ abstract class DoubanRepository {
   /// for_mobile=1 (guest-usable, verified 2026-10-31). No total:
   /// hasMore is true only when a full page came back.
   Future<FeedResult> fetchRecommendFeed({int start = 0, int count = 20});
+  /// Personal home timeline: Frodo /elendil/home_timeline. Call only after
+  /// /~me has verified the stored session. A verified probe using count=5
+  /// returned 24 items, so callers must not infer hasMore from page length.
+  Future<FeedResult> fetchHomeTimeline({int start = 0, int count = 5});
   Future<List<Subject>> fetchSuggest(String query);
   Future<List<Subject>> fetchSearch(String query);
   Future<SearchSubjectsResult> fetchSearchSubjects(String query, {String? type, int start = 0, int count = 20});

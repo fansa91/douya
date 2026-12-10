@@ -6,15 +6,17 @@ name: Release
 # Windows 只是解压即用的文件夹，不是带签名的安装包。
 # 版本规则：pubspec 保持 0.1.0+1 不动，发布版本以 tag 为准，例如 tag v0.1 即发布 v0.1。
 #
-# 打 tag 前必须先在仓库 Secrets 里设好下面 6 个，缺 Android 签名 4 个中的任何一个都会直接失败，
+# 打 tag 前必须先在仓库 Secrets 里设好下面 4 个 Android 签名值，缺任何一个都会直接失败，
 # 绝不 fallback 成临时自签名（否则 v0.1 装了以后没法直接升级到正式签名的后续版本）：
 #   ANDROID_KEYSTORE_BASE64    keystore 文件的 base64 文本（本地：base64 -w0 你的.keystore）
 #   ANDROID_KEYSTORE_PASSWORD  keystore 密码
 #   ANDROID_KEY_ALIAS          生成 keystore 时的别名
 #   ANDROID_KEY_PASSWORD       key 密码
-#   DOUBAN_API_KEY             Frodo 接口 key（--dart-define 传入，不写进代码）
-#   DOUBAN_API_SECRET          Frodo 签名 secret（--dart-define 传入，不写进代码）
-# DOUBAN_* 为空时构建仍能通过（默认是假数据仓库），但切到真实仓库时会抛错，正式发布前应设好。
+# Frodo API key / HMAC secret 是公开、所有用户共享的 app 凭证，已作为源码默认值；
+# 它们可从任何客户端提取，不是个人账号密钥，也无需放入仓库 Secrets。
+# 如需替换，可用 --dart-define=DOUBAN_API_KEY / DOUBAN_API_SECRET 覆盖。
+# 可选：DOUBAN_OAUTH_CLIENT_ID / DOUBAN_OAUTH_CLIENT_SECRET 分别默认映射到 Frodo API key / HMAC secret；
+# 仅非空 Secret 会作为独立的 --dart-define 覆盖值传入，未设置时使用源码默认映射。
 #
 # 平台工程（2026-10-31 已补齐，不再是打 tag 的前置 blocker）：
 #   android/、ios/、macos/、windows/ 已提交。注意：本机没有 Flutter SDK，
@@ -137,11 +139,20 @@ jobs:
           echo "RELEASE_TAG=${GITHUB_REF#refs/tags/}" >> "$GITHUB_ENV"
 
       - name: Build APK (split per ABI)
+        env:
+          DOUBAN_OAUTH_CLIENT_ID: ${{ secrets.DOUBAN_OAUTH_CLIENT_ID }}
+          DOUBAN_OAUTH_CLIENT_SECRET: ${{ secrets.DOUBAN_OAUTH_CLIENT_SECRET }}
         run: |
+          OAUTH_DEFINES=()
+          if [[ -n "$DOUBAN_OAUTH_CLIENT_ID" ]]; then
+            OAUTH_DEFINES+=("--dart-define=DOUBAN_OAUTH_CLIENT_ID=$DOUBAN_OAUTH_CLIENT_ID")
+          fi
+          if [[ -n "$DOUBAN_OAUTH_CLIENT_SECRET" ]]; then
+            OAUTH_DEFINES+=("--dart-define=DOUBAN_OAUTH_CLIENT_SECRET=$DOUBAN_OAUTH_CLIENT_SECRET")
+          fi
           flutter build apk --release --split-per-abi \
             --build-name=${{ env.BUILD_NAME }} --build-number=${{ env.BUILD_NUMBER }} \
-            --dart-define=DOUBAN_API_KEY=${{ secrets.DOUBAN_API_KEY }} \
-            --dart-define=DOUBAN_API_SECRET=${{ secrets.DOUBAN_API_SECRET }} \
+            "${OAUTH_DEFINES[@]}" \
             --dart-define=APP_VERSION=${{ env.APP_VERSION }}
 
       - name: Rename APKs
@@ -192,11 +203,20 @@ jobs:
 
       - run: flutter pub get
       - name: Build IPA (unsigned)
+        env:
+          DOUBAN_OAUTH_CLIENT_ID: ${{ secrets.DOUBAN_OAUTH_CLIENT_ID }}
+          DOUBAN_OAUTH_CLIENT_SECRET: ${{ secrets.DOUBAN_OAUTH_CLIENT_SECRET }}
         run: |
+          OAUTH_DEFINES=()
+          if [[ -n "$DOUBAN_OAUTH_CLIENT_ID" ]]; then
+            OAUTH_DEFINES+=("--dart-define=DOUBAN_OAUTH_CLIENT_ID=$DOUBAN_OAUTH_CLIENT_ID")
+          fi
+          if [[ -n "$DOUBAN_OAUTH_CLIENT_SECRET" ]]; then
+            OAUTH_DEFINES+=("--dart-define=DOUBAN_OAUTH_CLIENT_SECRET=$DOUBAN_OAUTH_CLIENT_SECRET")
+          fi
           flutter build ipa --release --no-codesign \
             --build-name=${{ env.BUILD_NAME }} --build-number=${{ env.BUILD_NUMBER }} \
-            --dart-define=DOUBAN_API_KEY=${{ secrets.DOUBAN_API_KEY }} \
-            --dart-define=DOUBAN_API_SECRET=${{ secrets.DOUBAN_API_SECRET }} \
+            "${OAUTH_DEFINES[@]}" \
             --dart-define=APP_VERSION=${{ env.APP_VERSION }}
 
       - name: Package unsigned IPA
@@ -258,11 +278,20 @@ jobs:
 
       - run: flutter pub get
       - name: Build macOS (unsigned)
+        env:
+          DOUBAN_OAUTH_CLIENT_ID: ${{ secrets.DOUBAN_OAUTH_CLIENT_ID }}
+          DOUBAN_OAUTH_CLIENT_SECRET: ${{ secrets.DOUBAN_OAUTH_CLIENT_SECRET }}
         run: |
+          OAUTH_DEFINES=()
+          if [[ -n "$DOUBAN_OAUTH_CLIENT_ID" ]]; then
+            OAUTH_DEFINES+=("--dart-define=DOUBAN_OAUTH_CLIENT_ID=$DOUBAN_OAUTH_CLIENT_ID")
+          fi
+          if [[ -n "$DOUBAN_OAUTH_CLIENT_SECRET" ]]; then
+            OAUTH_DEFINES+=("--dart-define=DOUBAN_OAUTH_CLIENT_SECRET=$DOUBAN_OAUTH_CLIENT_SECRET")
+          fi
           flutter build macos --release \
             --build-name=${{ env.BUILD_NAME }} --build-number=${{ env.BUILD_NUMBER }} \
-            --dart-define=DOUBAN_API_KEY=${{ secrets.DOUBAN_API_KEY }} \
-            --dart-define=DOUBAN_API_SECRET=${{ secrets.DOUBAN_API_SECRET }} \
+            "${OAUTH_DEFINES[@]}" \
             --dart-define=APP_VERSION=${{ env.APP_VERSION }}
 
       - name: Create DMG (unsigned)
@@ -326,8 +355,18 @@ jobs:
 
       - run: flutter pub get
       - name: Build Windows (unsigned)
+        env:
+          DOUBAN_OAUTH_CLIENT_ID: ${{ secrets.DOUBAN_OAUTH_CLIENT_ID }}
+          DOUBAN_OAUTH_CLIENT_SECRET: ${{ secrets.DOUBAN_OAUTH_CLIENT_SECRET }}
         run: |
-          flutter build windows --release --build-name=${{ env.BUILD_NAME }} --build-number=${{ env.BUILD_NUMBER }} --dart-define=DOUBAN_API_KEY=${{ secrets.DOUBAN_API_KEY }} --dart-define=DOUBAN_API_SECRET=${{ secrets.DOUBAN_API_SECRET }} --dart-define=APP_VERSION=${{ env.APP_VERSION }}
+          $oauthDefines = @()
+          if (-not [string]::IsNullOrEmpty($env:DOUBAN_OAUTH_CLIENT_ID)) {
+            $oauthDefines += "--dart-define=DOUBAN_OAUTH_CLIENT_ID=$env:DOUBAN_OAUTH_CLIENT_ID"
+          }
+          if (-not [string]::IsNullOrEmpty($env:DOUBAN_OAUTH_CLIENT_SECRET)) {
+            $oauthDefines += "--dart-define=DOUBAN_OAUTH_CLIENT_SECRET=$env:DOUBAN_OAUTH_CLIENT_SECRET"
+          }
+          flutter build windows --release --build-name=${{ env.BUILD_NAME }} --build-number=${{ env.BUILD_NUMBER }} @oauthDefines --dart-define=APP_VERSION=${{ env.APP_VERSION }}
 
       - name: Zip
         shell: pwsh

@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_staggered_grid_view/flutter_staggered_grid_view.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import '../auth/douban_account_controller.dart';
 import 'breakpoints.dart';
 import '../data/local_lists.dart';
 import '../data/repository.dart';
@@ -13,24 +14,31 @@ import 'topic_detail_view.dart';
 import 'subject_page.dart';
 import 'widgets.dart';
 
-/// Discover page: the real home recommend feed only. The
-/// guest-assembled recommendation sections that used to sit below
-/// the feed now live in Browse under the 推荐 category.
+/// Discover page: guest sessions use the public recommend feed; a session
+/// verified by /~me uses the account's home timeline. The guest-assembled
+/// recommendation sections now live in Browse under 推荐.
 ///
-/// The feed is Frodo /elendil/recommend_feed with for_mobile=1
+/// Guest feed: Frodo /elendil/recommend_feed with for_mobile=1
 /// (without that param the guest call returns 200 but 0 items;
 /// verified 2026-10-31). It carries no total, and `start` is
-/// ignored: every request returns a fresh rotated batch (verified
-/// 2026-11-21: five batches, zero id overlap), so paging repeats
-/// start=0 and drops ids already seen instead of offsetting.
+/// ignored: each request returns a fresh rotated batch, so paging
+/// repeats start=0 and drops ids already seen. Logged-in timeline
+/// paging is used only when the response exposes a continuation signal;
+/// count=5 was observed to return 24 items and is not a page-size bound.
 /// Feed cards are topic/review posts, NOT subject posters: they
 /// render as text cards, topic taps open the topic detail, review
 /// taps open the review detail, and any other type falls back to
 /// the share link in a browser.
 class HomePage extends StatelessWidget {
-  const HomePage({super.key, required this.repository, this.refreshListenable});
+  const HomePage({
+    super.key,
+    required this.repository,
+    this.refreshListenable,
+    this.accountController,
+  });
 
   final DoubanRepository repository;
+  final DoubanAccountController? accountController;
 
   /// Ticked by the desktop top-bar refresh button; the feed listens
   /// and re-fetches the first page. Null on mobile (pull-to-refresh
@@ -47,10 +55,19 @@ class HomePage extends StatelessWidget {
       builder: (context, constraints) {
         if (Breakpoints.of(constraints.maxWidth) == WindowSize.compact) {
           return CenteredWidth(
-            child: _FeedList(repository: repository, refreshListenable: refreshListenable),
+            child: _FeedList(
+              repository: repository,
+              refreshListenable: refreshListenable,
+              accountController: accountController,
+            ),
           );
         }
-        return _FeedList(repository: repository, masonry: true, refreshListenable: refreshListenable);
+        return _FeedList(
+          repository: repository,
+          masonry: true,
+          refreshListenable: refreshListenable,
+          accountController: accountController,
+        );
       },
     );
   }
@@ -60,11 +77,17 @@ class HomePage extends StatelessWidget {
 /// scroll view) because it lives inside the Discover ListView;
 /// desktop builds its own CustomScrollView with a masonry sliver.
 class _FeedList extends StatefulWidget {
-  const _FeedList({required this.repository, this.masonry = false, this.refreshListenable});
+  const _FeedList({
+    required this.repository,
+    this.masonry = false,
+    this.refreshListenable,
+    this.accountController,
+  });
 
   final DoubanRepository repository;
   final bool masonry;
   final ValueNotifier<int>? refreshListenable;
+  final DoubanAccountController? accountController;
 
   @override
   State<_FeedList> createState() => _FeedListState();
@@ -91,23 +114,79 @@ class _FeedListState extends State<_FeedList> {
   /// new. 0 hides it.
   int _newBannerCount = 0;
 
+  bool _useHomeTimeline = false;
+  int _requestEpoch = 0;
+  int _timelineNextStart = 0;
   final _scrollController = ScrollController();
 
   @override
   void initState() {
     super.initState();
+    _useHomeTimeline = widget.accountController?.isSessionVerified ?? false;
+    widget.accountController?.addListener(_onAccountChanged);
     widget.refreshListenable?.addListener(_onRefreshTick);
     _loadInitial();
   }
 
   @override
+  void didUpdateWidget(covariant _FeedList oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.accountController != widget.accountController) {
+      oldWidget.accountController?.removeListener(_onAccountChanged);
+      widget.accountController?.addListener(_onAccountChanged);
+      _switchFeedMode(widget.accountController?.isSessionVerified ?? false);
+    }
+    if (oldWidget.refreshListenable != widget.refreshListenable) {
+      oldWidget.refreshListenable?.removeListener(_onRefreshTick);
+      widget.refreshListenable?.addListener(_onRefreshTick);
+    }
+  }
+
+  @override
   void dispose() {
+    widget.accountController?.removeListener(_onAccountChanged);
     widget.refreshListenable?.removeListener(_onRefreshTick);
     _scrollController.dispose();
     super.dispose();
   }
 
   void _onRefreshTick() => _refresh();
+
+  void _onAccountChanged() {
+    final account = widget.accountController;
+    // Keep the current user's feed on screen while token rotation is being
+    // verified; switch only if verification ultimately succeeds or fails.
+    if (account?.isRefreshingSession == true) return;
+    _switchFeedMode(account?.isSessionVerified ?? false);
+  }
+
+  void _switchFeedMode(bool useHomeTimeline) {
+    if (_useHomeTimeline == useHomeTimeline) return;
+    _useHomeTimeline = useHomeTimeline;
+    _requestEpoch++;
+    _timelineNextStart = 0;
+    _items = [];
+    _seenIds.clear();
+    _hasMore = true;
+    _loadingMore = false;
+    _loadFailed = false;
+    _loadMoreFailed = false;
+    _filter = 'all';
+    _filterAutoLoads = 0;
+    _newBannerCount = 0;
+    if (mounted) setState(() {});
+    unawaited(_loadInitial());
+  }
+
+  Future<FeedResult> _fetchFeed({int start = 0, int count = 20}) {
+    if (_useHomeTimeline) {
+      // The documented probe used count=5 and returned 24 items; do not
+      // use the response length as evidence that another page exists.
+      return widget.repository.fetchHomeTimeline(start: start, count: 5);
+    }
+    // The guest recommendation endpoint rotates batches and ignores start.
+    return widget.repository.fetchRecommendFeed(start: 0, count: count);
+  }
 
   /// Re-fetch the first page and replace the list (the recommend
   /// feed rotates per request, verified 2026-10-31, so a refresh
@@ -118,18 +197,21 @@ class _FeedListState extends State<_FeedList> {
   /// screen; a failure with items shown only toasts, and with
   /// an empty list it restores the error view.
   Future<void> _refresh() async {
+    final epoch = _requestEpoch;
+    final isTimeline = _useHomeTimeline;
     if (_scrollController.hasClients) _scrollController.jumpTo(0);
     try {
       final oldIds = _items.map((it) => it.id).toSet();
-      final result = await widget.repository.fetchRecommendFeed(start: 0, count: 20);
-      if (!mounted) return;
+      final result = await _fetchFeed();
+      if (!mounted || epoch != _requestEpoch) return;
+      if (isTimeline) _timelineNextStart = result.items.length;
       final newInList = result.items.where((it) => !oldIds.contains(it.id)).toList();
       setState(() {
         _items = result.items;
         for (final it in result.items) {
           _seenIds.add(it.id);
         }
-        _hasMore = result.items.isNotEmpty;
+        _hasMore = isTimeline ? result.hasMore : result.items.isNotEmpty;
         _loadFailed = false;
         _loadMoreFailed = false;
         // Most of the refreshed list is new: flag it at the top.
@@ -138,8 +220,8 @@ class _FeedListState extends State<_FeedList> {
             : 0;
       });
     } catch (e) {
-      debugPrint('$e');
-      if (!mounted) return;
+      if (!isTimeline) debugPrint('$e');
+      if (!mounted || epoch != _requestEpoch) return;
       if (_items.isEmpty) {
         setState(() => _loadFailed = true);
       } else {
@@ -149,58 +231,82 @@ class _FeedListState extends State<_FeedList> {
   }
 
   Future<void> _loadInitial() async {
+    final epoch = _requestEpoch;
+    final isTimeline = _useHomeTimeline;
     setState(() {
       _loading = true;
       _loadFailed = false;
     });
     try {
-      final result = await widget.repository.fetchRecommendFeed(start: 0, count: 20);
-      if (mounted) {
+      final result = await _fetchFeed();
+      if (mounted && epoch == _requestEpoch) {
+        if (isTimeline) _timelineNextStart = result.items.length;
         setState(() {
           _items = result.items;
+          _seenIds.clear();
           for (final it in result.items) {
             _seenIds.add(it.id);
           }
-          _hasMore = result.items.isNotEmpty;
+          _hasMore = isTimeline ? result.hasMore : result.items.isNotEmpty;
         });
       }
     } catch (e) {
-      debugPrint('$e');
-      if (mounted) setState(() => _loadFailed = true);
+      if (!isTimeline) debugPrint('$e');
+      if (mounted && epoch == _requestEpoch) setState(() => _loadFailed = true);
     } finally {
-      if (mounted) setState(() => _loading = false);
+      if (mounted && epoch == _requestEpoch) setState(() => _loading = false);
     }
   }
 
   Future<void> _loadMore() async {
     if (_loadingMore || !_hasMore) return;
+    final epoch = _requestEpoch;
+    final isTimeline = _useHomeTimeline;
     setState(() => _loadingMore = true);
     var added = 0;
+    var timelineHasMore = false;
     try {
-      // The feed ignores `start` and rotates (verified
-      // 2026-11-21), so paging repeats start=0 and drops ids
-      // already seen. A batch that is entirely seen is retried a
-      // few times before the list is declared done.
-      for (var attempt = 0; attempt < 3 && added == 0; attempt++) {
-        final result = await widget.repository.fetchRecommendFeed(start: 0, count: 20);
+      // The guest recommendation feed ignores `start` and rotates
+      // (verified 2026-11-21), so paging repeats start=0 and drops
+      // ids already seen. A batch entirely seen is retried a few
+      // times before the guest list is declared done. The account
+      // timeline uses its raw-response cursor and server paging flag.
+      final maxAttempts = isTimeline ? 1 : 3;
+      for (var attempt = 0; attempt < maxAttempts && added == 0; attempt++) {
+        final result = await _fetchFeed(
+          start: isTimeline ? _timelineNextStart : 0,
+          count: 20,
+        );
+        if (!mounted || epoch != _requestEpoch) return;
+        if (isTimeline) {
+          // Advance by the raw response size, not the de-duplicated UI list
+          // length, so an overlapping page cannot repeat the same offset.
+          _timelineNextStart += result.items.isEmpty ? 5 : result.items.length;
+          timelineHasMore = result.hasMore;
+        }
         final fresh = result.items.where((it) => !_seenIds.contains(it.id)).toList();
-        if (fresh.isEmpty) continue;
-        if (!mounted) return;
+        if (fresh.isEmpty) {
+          if (isTimeline) break;
+          continue;
+        }
         setState(() {
           _items = [..._items, ...fresh];
           for (final it in fresh) {
             _seenIds.add(it.id);
           }
           _loadMoreFailed = false;
+          _hasMore = isTimeline ? result.hasMore : true;
         });
         added = fresh.length;
       }
-      if (added == 0 && mounted) setState(() => _hasMore = false);
+      if (added == 0 && mounted && epoch == _requestEpoch) {
+        setState(() => _hasMore = isTimeline ? timelineHasMore : false);
+      }
     } catch (e) {
-      debugPrint('$e');
-      if (mounted) setState(() => _loadMoreFailed = true);
+      if (!isTimeline) debugPrint('$e');
+      if (mounted && epoch == _requestEpoch) setState(() => _loadMoreFailed = true);
     } finally {
-      if (mounted) setState(() => _loadingMore = false);
+      if (mounted && epoch == _requestEpoch) setState(() => _loadingMore = false);
     }
   }
 
@@ -302,7 +408,10 @@ class _FeedListState extends State<_FeedList> {
               ),
             ),
           ),
-        const Text('推荐动态', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+        Text(
+          _useHomeTimeline ? '我的首页动态' : '推荐动态',
+          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+        ),
         const SizedBox(height: 12),
         SegmentedButton<String>(
           segments: const [
@@ -339,16 +448,19 @@ class _FeedListState extends State<_FeedList> {
       );
     }
     if (_loadFailed && _items.isEmpty) {
-      final errorView = RetryState(message: '推荐动态加载失败', onRetry: _loadInitial);
+      final errorView = RetryState(
+        message: _useHomeTimeline ? '首页动态加载失败' : '推荐动态加载失败',
+        onRetry: _loadInitial,
+      );
       if (!widget.masonry) return errorView;
       return CustomScrollView(
         slivers: [SliverToBoxAdapter(child: Padding(padding: const EdgeInsets.all(32), child: errorView))],
       );
     }
     if (_items.isEmpty) {
-      const empty = Text('暂无推荐动态');
+      final empty = Text(_useHomeTimeline ? '暂无首页动态' : '暂无推荐动态');
       if (!widget.masonry) return empty;
-      return const CustomScrollView(
+      return CustomScrollView(
         slivers: [SliverToBoxAdapter(child: empty)],
       );
     }
