@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:douya/auth/douban_api_credentials.dart';
 import 'package:douya/auth/douban_auth_client.dart';
@@ -51,10 +52,13 @@ void main() {
         ),
         const _Reply(200, {'status': 'success'}),
         const _Reply(200, {
-          'access_token': 'issued-access',
-          'refresh_token': 'issued-refresh',
-          'expires_in': 3600,
-          'douban_user_id': '12345',
+          'status': 'success',
+          'payload': {
+            'access_token': 'issued-access',
+            'refresh_token': 'issued-refresh',
+            'expires_in': 3600,
+            'douban_user_id': '12345',
+          },
         }),
       ]);
       final storage = _MemorySessionStorage();
@@ -76,14 +80,39 @@ void main() {
           contains('login_session=from-grant; Domain=.douban.com; Path=/'));
       expect(await storage.read(), isNull);
       expect(frodo.requests.single.uri.path, DoubanAuthClient.tokenEndpoint);
+      expect(frodo.forms.single['apikey'], doubanApiKey);
+      expect(frodo.forms.single['os_rom'], 'android');
+      expect(frodo.forms.single['_ts'],
+          '${DateTime.utc(2026, 12, 10).millisecondsSinceEpoch ~/ 1000}');
+      final tokenSignatureInput =
+          'POST&${Uri.encodeComponent(DoubanAuthClient.tokenEndpoint)}&${DateTime.utc(2026, 12, 10).millisecondsSinceEpoch ~/ 1000}';
+      expect(
+        frodo.forms.single['_sig'],
+        base64Encode(
+          Hmac(sha1, utf8.encode(doubanApiSecret))
+              .convert(utf8.encode(tokenSignatureInput))
+              .bytes,
+        ),
+      );
       expect(frodo.forms.single['grant_type'], 'password');
       expect(frodo.forms.single['password'], 'not-a-real-password');
 
       final sentChallenge = await client.requestPhoneCode(challenge);
       expect(accounts.requests[0].uri.host, 'www.douban.com');
       expect(accounts.requests[0].uri.path, '/accounts/auth2_redir');
+      final returnPage =
+          Uri.parse(accounts.requests[0].uri.queryParameters['url']!);
+      expect(returnPage.scheme, 'https');
+      expect(returnPage.host, 'accounts.douban.com');
+      expect(returnPage.path, '/passport/verify_phone');
+      expect(returnPage.queryParameters, {
+        'user_id': '12345',
+        'dark_mode': '0',
+      });
       expect(_header(accounts.requests[0], 'Cookie'),
           contains('login_session=from-grant'));
+      expect(_header(accounts.requests[0], 'User-Agent'),
+          contains('com.douban.frodo/7.22.0 DoubanApp'));
       expect(accounts.requests[1].uri.host, 'accounts.douban.com');
       expect(accounts.requests[2].uri.path,
           '/j/app/verify_phone/request_phone_code');
@@ -93,6 +122,12 @@ void main() {
       });
       expect(_header(accounts.requests[2], 'Cookie'),
           contains('verify_session=ready'));
+      expect(_header(accounts.requests[2], 'Origin'),
+          'https://accounts.douban.com');
+      expect(_header(accounts.requests[2], 'Referer'), returnPage.toString());
+      expect(_header(accounts.requests[2], 'X-CSRF-TOKEN'), 'undefined');
+      expect(_header(accounts.requests[2], 'Accept'),
+          'application/json, text/plain, */*');
 
       final session = await client.verifyPhoneCode(
         challenge: sentChallenge,
@@ -103,7 +138,7 @@ void main() {
           '/j/app/verify_phone/verify_phone_code');
       expect(accounts.forms.last, {
         'user_id': '12345',
-        'client_id': 'test-oauth-client',
+        'client_id': doubanApiKey,
         'phone_code': '482913',
       });
       expect(session.accessToken, 'issued-access');
@@ -111,6 +146,53 @@ void main() {
       expect(jsonEncode(session.toJson()), isNot(contains('482913')));
       expect(
           jsonEncode(session.toJson()), isNot(contains('not-a-real-password')));
+    });
+
+    test('uses the Frodo API key for SMS verification, not the OAuth override',
+        () async {
+      final accounts = _SequenceAdapter([
+        const _Reply(200, {
+          'status': 'success',
+          'payload': {
+            'access_token': 'issued-access',
+            'refresh_token': 'issued-refresh',
+            'expires_in': 3600,
+            'douban_user_id': '12345',
+          },
+        }),
+      ]);
+      final client = _client(
+        _SequenceAdapter([]),
+        accounts,
+        _MemorySessionStorage(),
+      );
+
+      await client.verifyPhoneCode(
+        challenge: const DoubanPhoneVerificationChallenge(userId: '12345'),
+        phoneCode: '482913',
+      );
+
+      expect(accounts.forms.single['client_id'], 'unit-api-key');
+      expect(accounts.forms.single['client_id'], isNot('test-oauth-client'));
+    });
+
+    test('recognizes a 9000 API error returned with HTTP 200', () async {
+      final frodo = _SequenceAdapter([
+        const _Reply(200, {
+          'code': 9000,
+          'extra': {
+            'solution_uri':
+                'douban://douban.com/account/login_verify_phone?user_id=12345',
+          },
+        }),
+      ]);
+      final accounts = _SequenceAdapter([]);
+      final client = _client(frodo, accounts, _MemorySessionStorage());
+
+      final challenge = await _getChallenge(client);
+
+      expect(challenge.userId, '12345');
+      expect(accounts.requests, isEmpty);
     });
 
     test('does not store a session when SMS code is rejected', () async {
@@ -146,6 +228,56 @@ void main() {
 
       await expectLater(
           client.requestPhoneCode(challenge), throwsA(isA<DioException>()));
+      expect(await storage.read(), isNull);
+    });
+
+    test('does not treat an HTTP 200 captcha response as SMS success',
+        () async {
+      final frodo = _SequenceAdapter([_challengeReply()]);
+      final accounts = _SequenceAdapter([
+        const _Reply(200, {'status': 'ready'}),
+        const _Reply(200, {
+          'status': 'error',
+          'message': 'captcha required',
+          'payload': {'captcha_id': 'captcha-test'},
+        }),
+      ]);
+      final client = _client(frodo, accounts, _MemorySessionStorage());
+      final challenge = await _getChallenge(client);
+
+      await expectLater(
+        client.requestPhoneCode(challenge),
+        throwsA(isA<StateError>().having(
+          (error) => error.toString(),
+          'message',
+          contains('图形验证码'),
+        )),
+      );
+    });
+
+    test('does not store an SMS session returned for a different user',
+        () async {
+      final accounts = _SequenceAdapter([
+        const _Reply(200, {
+          'status': 'success',
+          'payload': {
+            'access_token': 'wrong-user-access',
+            'refresh_token': 'wrong-user-refresh',
+            'expires_in': 3600,
+            'douban_user_id': '99999',
+          },
+        }),
+      ]);
+      final storage = _MemorySessionStorage();
+      final client = _client(_SequenceAdapter([]), accounts, storage);
+
+      await expectLater(
+        client.verifyPhoneCode(
+          challenge: const DoubanPhoneVerificationChallenge(userId: '12345'),
+          phoneCode: '482913',
+        ),
+        throwsFormatException,
+      );
       expect(await storage.read(), isNull);
     });
 
@@ -196,6 +328,29 @@ void main() {
         throwsA(isA<DioException>()),
       );
       expect(accounts.requests, isEmpty);
+    });
+
+    test('rejects ambiguous duplicate user_id values in a 9000 challenge',
+        () async {
+      final frodo = _SequenceAdapter([
+        const _Reply(400, {
+          'code': 9000,
+          'extra': {
+            'solution_uri':
+                'douban://douban.com/account/login_verify_phone?user_id=123&user_id=456',
+          },
+        }),
+      ]);
+      final client = _client(
+        frodo,
+        _SequenceAdapter([]),
+        _MemorySessionStorage(),
+      );
+
+      await expectLater(
+        client.loginWithPassword(username: 'user', password: 'password'),
+        throwsA(isA<DioException>()),
+      );
     });
   });
 }

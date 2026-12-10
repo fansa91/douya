@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 import 'package:douya/auth/douban_api_credentials.dart';
 import 'package:douya/auth/douban_auth_client.dart';
@@ -61,6 +62,29 @@ void main() {
       expect(
           adapter.forms.single['redirect_uri'], 'frodo://app/oauth/callback/');
       expect(adapter.forms.single['disable_account_create'], 'false');
+      expect(adapter.forms.single['apikey'], 'test-api-key');
+      expect(adapter.forms.single['os_rom'], 'android');
+      final deviceId = adapter.forms.single['udid']!;
+      expect(deviceId, matches(RegExp(r'^[0-9a-f]{40}$')));
+      expect(adapter.forms.single['device_id'], deviceId);
+      expect(
+        adapter.forms.single['douban_udid'],
+        sha1.convert(utf8.encode(deviceId)).toString(),
+      );
+      expect(
+          adapter.forms.single['_ts'], '${now.millisecondsSinceEpoch ~/ 1000}');
+      final signatureInput =
+          'POST&${Uri.encodeComponent(DoubanAuthClient.tokenEndpoint)}&${now.millisecondsSinceEpoch ~/ 1000}';
+      final expectedSignature = base64Encode(
+        Hmac(sha1, utf8.encode('test-api-secret'))
+            .convert(utf8.encode(signatureInput))
+            .bytes,
+      );
+      expect(adapter.forms.single['_sig'], expectedSignature);
+      expect(adapter.forms.single['client_id'], 'test-client-id');
+      expect(adapter.forms.single['client_secret'], 'test-client-secret');
+      expect(adapter.requests.single.headers['User-Agent'],
+          'api-client/1 com.douban.frodo/7.136.0(100) Android/22');
       expect(
           adapter.requests.single.headers[Headers.contentTypeHeader].toString(),
           contains('application/x-www-form-urlencoded'));
@@ -96,6 +120,8 @@ void main() {
       expect(adapter.calls, 1);
       expect(adapter.forms.single['grant_type'], 'refresh_token');
       expect(adapter.forms.single['refresh_token'], 'old-refresh');
+      expect(adapter.forms.single['apikey'], 'test-api-key');
+      expect(adapter.forms.single['_sig'], isNotEmpty);
       expect(restored?.accessToken, 'rotated-access');
       expect((await storage.read())?.refreshToken, 'rotated-refresh');
       expect(restored?.userId, '88');
@@ -168,7 +194,7 @@ void main() {
 
       await expectLater(
         client.loginWithPassword(username: 'user', password: 'pass'),
-        throwsFormatException,
+        throwsStateError,
       );
       expect((await storage.read())?.accessToken, 'keep-access');
     });
@@ -186,6 +212,8 @@ DoubanAuthClient _client(
         clientId: 'test-client-id',
         clientSecret: 'test-client-secret',
       ),
+      apiKey: 'test-api-key',
+      apiSecret: 'test-api-secret',
       dio: _dio(adapter),
       clock: now,
     );

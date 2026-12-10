@@ -1,5 +1,7 @@
 import 'dart:convert';
+import 'dart:math';
 
+import 'package:crypto/crypto.dart';
 import 'package:dio/dio.dart';
 
 import 'douban_api_credentials.dart';
@@ -68,6 +70,8 @@ class DoubanAuthClient {
     DateTime Function()? clock,
     Map<String, String> deviceParameters = const {},
     String? apiKey,
+    String? apiSecret,
+    String? userAgent,
     this.refreshWindow = const Duration(seconds: 60),
   })  : _storage = storage,
         _credentials = credentials,
@@ -88,8 +92,10 @@ class DoubanAuthClient {
               ),
             ),
         _clock = clock ?? DateTime.now,
-        _deviceParameters = Map.unmodifiable(deviceParameters),
-        _apiKey = apiKey ?? doubanApiKey;
+        _deviceParameters = _buildDeviceParameters(deviceParameters),
+        _apiKey = apiKey ?? doubanApiKey,
+        _apiSecret = apiSecret ?? doubanApiSecret,
+        _userAgent = userAgent ?? _defaultFrodoUserAgent;
 
   /// APK analysis confirms the URL; the external report exercised POST with
   /// password and refresh-token grants. douya has not run this client live.
@@ -99,12 +105,49 @@ class DoubanAuthClient {
   static const _refreshGrant = 'refresh_token';
   static const _requestPhoneCodePath = '/j/app/verify_phone/request_phone_code';
   static const _verifyPhoneCodePath = '/j/app/verify_phone/verify_phone_code';
-  static const _verificationUserAgent =
-      'api-client/1 com.douban.frodo/7.0.0(1) Android/34 product/generic vendor/Google model/sdk_gphone64_arm64 rom/android network/wifi platform/mobile nd/1';
-  static const _trustedVerificationHosts = {
-    'www.douban.com',
-    'accounts.douban.com',
+  static const _defaultFrodoUserAgent =
+      'api-client/1 com.douban.frodo/7.136.0(100) Android/22';
+  static const _accountsUserAgentTemplate =
+      'Mozilla/5.0 (Linux; Android 6.0) AppleWebKit/537.36 '
+      'Chrome/130.0.0.0 Mobile Safari/537.36 udid/{device} '
+      'com.douban.frodo/7.22.0 DoubanApp';
+  static const _trustedVerificationRedirects = {
+    'www.douban.com/accounts/auth2_redir',
+    'accounts.douban.com/passport/verify_phone',
+    'accounts.douban.com/login',
+    'accounts.douban.com/passport/login',
   };
+
+  static Map<String, String> _buildDeviceParameters(
+    Map<String, String> overrides,
+  ) {
+    const configuredDeviceId = String.fromEnvironment('DOUBAN_DEVICE_ID');
+    final deviceIdOverride = overrides['udid'] ?? overrides['device_id'];
+    final stableDeviceId = deviceIdOverride?.trim().isNotEmpty == true
+        ? deviceIdOverride!
+        : configuredDeviceId;
+    final deviceId =
+        stableDeviceId.trim().isNotEmpty ? stableDeviceId : _generateDeviceId();
+    final doubanUdid = sha1
+        .convert(utf8.encode(deviceId))
+        .bytes
+        .map((byte) => byte.toRadixString(16).padLeft(2, '0'))
+        .join();
+    return Map.unmodifiable({
+      'udid': deviceId,
+      'device_id': deviceId,
+      'douban_udid': doubanUdid,
+      ...overrides,
+    });
+  }
+
+  static String _generateDeviceId() {
+    final random = Random.secure();
+    return List.generate(
+      20,
+      (_) => random.nextInt(256).toRadixString(16).padLeft(2, '0'),
+    ).join();
+  }
 
   final DoubanSessionStorage _storage;
   final DoubanOAuthCredentials _credentials;
@@ -113,6 +156,8 @@ class DoubanAuthClient {
   final DateTime Function() _clock;
   final Map<String, String> _deviceParameters;
   final String _apiKey;
+  final String _apiSecret;
+  final String _userAgent;
   final Duration refreshWindow;
   Future<DoubanSession>? _refreshInFlight;
 
@@ -166,7 +211,11 @@ class DoubanAuthClient {
       options: Options(
         contentType: Headers.formUrlEncodedContentType,
         responseType: ResponseType.json,
-        headers: _verificationHeaders(cookies),
+        headers: _verificationHeaders(
+          cookies,
+          userId: challenge.userId,
+          forPhoneApi: true,
+        ),
       ),
     );
     _throwIfVerificationApiError(response.data);
@@ -189,17 +238,29 @@ class DoubanAuthClient {
       '$_verifyHost$_verifyPhoneCodePath',
       data: {
         'user_id': challenge.userId,
-        'client_id': _credentials.clientId,
+        'client_id': _apiKey,
         'phone_code': phoneCode.trim(),
       },
       options: Options(
         contentType: Headers.formUrlEncodedContentType,
         responseType: ResponseType.json,
-        headers: _verificationHeaders(challenge.cookies),
+        headers: _verificationHeaders(
+          challenge.cookies,
+          userId: challenge.userId,
+          forPhoneApi: true,
+        ),
       ),
     );
     _throwIfVerificationApiError(response.data);
-    return _parseAndStoreSession(response.data);
+    final payload = _verificationSuccessPayload(response.data);
+    final session = DoubanSession.fromPayload(payload, now: _clock().toUtc());
+    if (session.userId != challenge.userId) {
+      throw const FormatException(
+        'Phone verification returned a different Douban user.',
+      );
+    }
+    await _storage.write(session);
+    return session;
   }
 
   static const _verifyHost = 'https://accounts.douban.com';
@@ -207,12 +268,15 @@ class DoubanAuthClient {
   Future<List<String>> _initializePhoneVerification(
     DoubanPhoneVerificationChallenge challenge,
   ) async {
-    final returnPath =
-        'passport/verify_phone?user_id=${challenge.userId}&dark_mode=0';
+    final page = Uri.https(
+      'accounts.douban.com',
+      '/passport/verify_phone',
+      {'user_id': challenge.userId, 'dark_mode': '0'},
+    );
     var current = Uri.https(
       'www.douban.com',
       '/accounts/auth2_redir',
-      {'url': returnPath},
+      {'url': page.toString()},
     );
     var cookies = List<String>.from(challenge.cookies);
 
@@ -241,7 +305,7 @@ class DoubanAuthClient {
       }
       final next = current.resolve(location);
       if (next.scheme != 'https' ||
-          !_trustedVerificationHosts.contains(next.host)) {
+          !_trustedVerificationRedirects.contains('${next.host}${next.path}')) {
         throw StateError('豆瓣账号保护页跳转到不受信任的地址，已停止登录');
       }
       current = next;
@@ -249,11 +313,34 @@ class DoubanAuthClient {
     throw StateError('豆瓣账号保护页面跳转次数过多');
   }
 
-  Map<String, String> _verificationHeaders(List<String> cookies) => {
-        'User-Agent': _verificationUserAgent,
-        'X-Requested-With': 'com.douban.frodo',
-        if (cookies.isNotEmpty) 'Cookie': _cookieHeader(cookies),
-      };
+  Map<String, String> _verificationHeaders(
+    List<String> cookies, {
+    String? userId,
+    bool forPhoneApi = false,
+  }) {
+    final deviceId =
+        _deviceParameters['udid'] ?? _deviceParameters['device_id'] ?? '';
+    final headers = <String, String>{
+      'User-Agent':
+          _accountsUserAgentTemplate.replaceFirst('{device}', deviceId),
+      'X-Requested-With': 'com.douban.frodo',
+    };
+    if (forPhoneApi && userId != null) {
+      final page = Uri.https(
+        'accounts.douban.com',
+        '/passport/verify_phone',
+        {'user_id': userId, 'dark_mode': '0'},
+      );
+      headers.addAll({
+        'Origin': _verifyHost,
+        'Referer': page.toString(),
+        'X-CSRF-TOKEN': 'undefined',
+        'Accept': 'application/json, text/plain, */*',
+      });
+    }
+    if (cookies.isNotEmpty) headers['Cookie'] = _cookieHeader(cookies);
+    return headers;
+  }
 
   static String _cookieHeader(List<String> cookies) {
     final values = <String, String>{};
@@ -291,7 +378,17 @@ class DoubanAuthClient {
   ) {
     final response = error.response;
     if (response == null) return null;
-    final payload = _asJsonMap(response.data);
+    return _phoneChallengeFromPayload(
+      response.data,
+      response.headers['set-cookie'] ?? const [],
+    );
+  }
+
+  static DoubanPhoneVerificationChallenge? _phoneChallengeFromPayload(
+    dynamic responseData,
+    List<String> cookies,
+  ) {
+    final payload = _asJsonMap(responseData);
     if (payload == null || _findErrorCode(payload) != '9000') return null;
     final extra = payload['extra'];
     final rawSolution = extra is Map ? extra['solution_uri'] : null;
@@ -303,11 +400,14 @@ class DoubanAuthClient {
         solution.path != '/account/login_verify_phone') {
       return null;
     }
-    final userId = solution.queryParameters['user_id'] ?? '';
-    if (!RegExp(r'^\d+$').hasMatch(userId)) return null;
+    final userIds = solution.queryParametersAll['user_id'] ?? const [];
+    if (userIds.length != 1 ||
+        !RegExp(r'^[0-9]{1,30}$').hasMatch(userIds.single)) {
+      return null;
+    }
     return DoubanPhoneVerificationChallenge(
-      userId: userId,
-      cookies: List.unmodifiable(response.headers['set-cookie'] ?? const []),
+      userId: userIds.single,
+      cookies: List.unmodifiable(cookies),
     );
   }
 
@@ -341,15 +441,36 @@ class DoubanAuthClient {
 
   static void _throwIfVerificationApiError(dynamic responseData) {
     final data = _asJsonMap(responseData);
-    if (data == null) return;
+    if (data == null) {
+      throw StateError('豆瓣短信验证接口返回了异常响应');
+    }
+    final payload = data['payload'];
     final captcha = data['captcha_required'];
-    if (captcha == true || '$captcha' == '1') {
+    final nestedCaptcha = payload is Map &&
+        const ['captcha_id', 'tc_app_id', 'touch_cap_url', 'captcha_image_url']
+            .any((key) => payload[key] != null && '${payload[key]}'.isNotEmpty);
+    final message = data['message'];
+    if (captcha == true ||
+        '$captcha' == '1' ||
+        nestedCaptcha ||
+        (message is String && message.toLowerCase().contains('captcha'))) {
       throw StateError('豆瓣要求图形验证码，请改用豆瓣官方登录页面完成验证');
     }
     final error = data['error'] ?? data['error_message'] ?? data['err_msg'];
-    if (error != null && '$error'.trim().isNotEmpty && '$error' != '0') {
+    if (data['status'] != 'success' ||
+        (error != null && '$error'.trim().isNotEmpty && '$error' != '0')) {
       throw StateError('豆瓣短信验证接口返回错误');
     }
+  }
+
+  static Map<String, dynamic> _verificationSuccessPayload(
+      dynamic responseData) {
+    final data = _asJsonMap(responseData);
+    if (data == null) {
+      throw const FormatException('Phone verification response is not JSON.');
+    }
+    final payload = data['payload'];
+    return payload is Map ? payload.cast<String, dynamic>() : data;
   }
 
   Future<DoubanSession> refreshSession([DoubanSession? session]) async {
@@ -402,15 +523,57 @@ class DoubanAuthClient {
   }
 
   Future<DoubanSession> _requestToken(Map<String, dynamic> payload) async {
+    _requireFrodoSigningCredentials();
+    final timestamp = (_clock().millisecondsSinceEpoch ~/ 1000).toString();
+    final signedPayload = <String, dynamic>{
+      ...payload,
+      'apikey': _apiKey,
+      'os_rom': 'android',
+      '_ts': timestamp,
+      '_sig': _tokenSignature(timestamp),
+    };
     final response = await _dio.post<dynamic>(
       tokenEndpoint,
-      data: payload,
+      data: signedPayload,
       options: Options(
         contentType: Headers.formUrlEncodedContentType,
         responseType: ResponseType.json,
+        headers: {
+          'User-Agent': _userAgent,
+          'Accept': 'application/json',
+        },
       ),
     );
+    final responseData = _asJsonMap(response.data);
+    if (responseData != null && _hasTokenApiError(responseData)) {
+      final challenge = _phoneChallengeFromPayload(
+        responseData,
+        response.headers['set-cookie'] ?? const [],
+      );
+      if (challenge != null) throw DoubanPhoneVerificationRequired(challenge);
+      throw StateError('豆瓣 OAuth token 接口返回错误。');
+    }
     return _parseAndStoreSession(response.data);
+  }
+
+  String _tokenSignature(String timestamp) {
+    final encodedPath = Uri.encodeComponent(tokenEndpoint);
+    final raw = 'POST&$encodedPath&$timestamp';
+    final digest =
+        Hmac(sha1, utf8.encode(_apiSecret)).convert(utf8.encode(raw));
+    return base64Encode(digest.bytes);
+  }
+
+  static bool _hasTokenApiError(Map<String, dynamic> payload) {
+    final error = payload['error'];
+    if (error != null &&
+        error != false &&
+        '$error'.trim().isNotEmpty &&
+        '$error' != '0') {
+      return true;
+    }
+    final code = payload['code'];
+    return code != null && !const {'0', '200'}.contains('$code');
   }
 
   Future<DoubanSession> _parseAndStoreSession(dynamic responseData) async {
@@ -437,6 +600,16 @@ class DoubanAuthClient {
       throw StateError(
         'The Frodo API key is empty; remove an empty '
         '--dart-define=DOUBAN_API_KEY override or provide a non-empty override.',
+      );
+    }
+  }
+
+  void _requireFrodoSigningCredentials() {
+    _requireApiKey();
+    if (_apiSecret.trim().isEmpty) {
+      throw StateError(
+        'The Frodo HMAC secret is empty; remove an empty '
+        '--dart-define=DOUBAN_API_SECRET override or provide a non-empty override.',
       );
     }
   }
