@@ -9,6 +9,7 @@ import '../models/models.dart';
 import 'breakpoints.dart';
 import 'group_topics_view.dart';
 import 'subject_page.dart';
+import 'topic_detail_view.dart';
 import 'user_page.dart';
 import 'widgets.dart';
 
@@ -16,12 +17,9 @@ import 'widgets.dart';
 /// verified Frodo endpoints:
 /// - empty query: hot search (Frodo /search/hots) + history chips
 /// - typing (300 ms debounce): Frodo /search/suggestion words + cards
-/// - submit: tabs for subjects / content / groups / users, subjects
-///   support type filters (from types[]) and load-more pagination.
+/// - submit: tabs for subjects / content / groups / users, each with
+///   API-backed load-more pagination.
 /// Never use Frodo /search: it returns 403 code 103 for guests.
-/// Content items and group topics have no douya detail page yet,
-/// so they are shown read-only; groups and users do navigate to
-/// their (id-prefilled) pages.
 class SearchPage extends StatefulWidget {
   const SearchPage({super.key, required this.repository});
 
@@ -33,6 +31,7 @@ class SearchPage extends StatefulWidget {
 
 class _SearchPageState extends State<SearchPage>
     with SingleTickerProviderStateMixin {
+  static const _searchPageSize = 20;
   final _controller = TextEditingController();
   final _scrollController = ScrollController();
   late final _tabController = TabController(length: 4, vsync: this);
@@ -59,8 +58,17 @@ class _SearchPageState extends State<SearchPage>
   bool _tabLoaded = false;
   int _requestId = 0;
   List<SearchContentItem> _contents = const [];
+  int _contentsStart = 0;
+  bool _contentsHasMore = false;
+  bool _contentsLoaded = false;
   SearchGroupResult? _groupsResult;
+  int _groupsStart = 0;
+  bool _groupsHasMore = false;
+  bool _groupsLoaded = false;
   List<SearchUser> _users = const [];
+  int _usersStart = 0;
+  bool _usersHasMore = false;
+  bool _usersLoaded = false;
   String? _error;
 
   @override
@@ -123,16 +131,28 @@ class _SearchPageState extends State<SearchPage>
   }
 
   void _onScroll() {
-    if (_tab != 0 || _submitted == null || _loadingMore) return;
-    if (_subjectsResult == null || _subjects.length >= _subjectsResult!.total) {
+    if (_submitted == null || _loading || _loadingMore || _error != null) {
       return;
     }
+    if (!_scrollController.hasClients || !_hasMoreForTab(_tab)) return;
     if (_scrollController.position.pixels <
         _scrollController.position.maxScrollExtent - 200) {
       return;
     }
-    _loadSubjectsPage(append: true);
+    if (_tab == 0) {
+      _loadSubjectsPage(append: true);
+    } else {
+      _loadSearchPage(_tab, append: true);
+    }
   }
+
+  bool _hasMoreForTab(int tab) => switch (tab) {
+        0 =>
+          _subjectsResult != null && _subjects.length < _subjectsResult!.total,
+        1 => _contentsHasMore,
+        2 => _groupsHasMore,
+        _ => _usersHasMore,
+      };
 
   Future<void> _onChanged(String value) async {
     _debounce?.cancel();
@@ -173,8 +193,17 @@ class _SearchPageState extends State<SearchPage>
       _subjectsStart = 0;
       _tabLoaded = false;
       _contents = const [];
+      _contentsStart = 0;
+      _contentsHasMore = false;
+      _contentsLoaded = false;
       _groupsResult = null;
+      _groupsStart = 0;
+      _groupsHasMore = false;
+      _groupsLoaded = false;
       _users = const [];
+      _usersStart = 0;
+      _usersHasMore = false;
+      _usersLoaded = false;
       _error = null;
     });
     await _loadTab(0);
@@ -185,32 +214,30 @@ class _SearchPageState extends State<SearchPage>
     if (query == null) return;
     final requestId = ++_requestId;
     if (_tabController.index != tab) _tabController.index = tab;
+    final alreadyLoaded = switch (tab) {
+      1 => _contentsLoaded,
+      2 => _groupsLoaded,
+      3 => _usersLoaded,
+      _ => false,
+    };
     setState(() {
       _tab = tab;
-      _loading = true;
+      _loading = !alreadyLoaded;
       _loadingMore = false;
-      _tabLoaded = false;
+      _tabLoaded = alreadyLoaded;
       _error = null;
     });
+    if (alreadyLoaded) return;
     try {
       switch (tab) {
         case 0:
           await _loadSubjectsPage(requestId: requestId);
         case 1:
-          final items = await widget.repository.fetchSearchContent(query);
-          if (mounted && requestId == _requestId) {
-            setState(() => _contents = items);
-          }
+          await _loadSearchPage(tab, requestId: requestId);
         case 2:
-          final result = await widget.repository.fetchSearchGroups(query);
-          if (mounted && requestId == _requestId) {
-            setState(() => _groupsResult = result);
-          }
+          await _loadSearchPage(tab, requestId: requestId);
         case 3:
-          final users = await widget.repository.fetchSearchUsers(query);
-          if (mounted && requestId == _requestId) {
-            setState(() => _users = users);
-          }
+          await _loadSearchPage(tab, requestId: requestId);
       }
       if (mounted && requestId == _requestId && tab != 0) {
         setState(() => _tabLoaded = true);
@@ -220,6 +247,162 @@ class _SearchPageState extends State<SearchPage>
     } finally {
       if (mounted && requestId == _requestId) setState(() => _loading = false);
     }
+  }
+
+  Future<void> _loadSearchPage(
+    int tab, {
+    bool append = false,
+    int? requestId,
+  }) async {
+    final query = _submitted;
+    if (query == null || tab == 0) return;
+    final loadId = requestId ?? ++_requestId;
+    final start = switch (tab) {
+      1 => append ? _contentsStart : 0,
+      2 => append ? _groupsStart : 0,
+      _ => append ? _usersStart : 0,
+    };
+    setState(() {
+      if (append) {
+        _loadingMore = true;
+        _error = null;
+      } else {
+        _loading = true;
+        _tabLoaded = false;
+        _error = null;
+      }
+    });
+    try {
+      switch (tab) {
+        case 1:
+          final page = await widget.repository.fetchSearchContent(
+            query,
+            start: start,
+            count: _searchPageSize,
+          );
+          if (!mounted || loadId != _requestId) return;
+          setState(() {
+            _contents =
+                append ? _appendContent(_contents, page.items) : page.items;
+            _contentsStart = start + _searchPageSize;
+            _contentsHasMore = _pageHasMore(
+              total: page.total,
+              nextStart: _contentsStart,
+              returnedCount: page.items.length,
+            );
+            _contentsLoaded = true;
+            if (!append) _tabLoaded = true;
+          });
+        case 2:
+          final page = await widget.repository.fetchSearchGroups(
+            query,
+            start: start,
+            count: _searchPageSize,
+          );
+          if (!mounted || loadId != _requestId) return;
+          setState(() {
+            final old = append ? _groupsResult : null;
+            _groupsResult = SearchGroupResult(
+              groups: _appendGroups(old?.groups ?? const [], page.groups),
+              topics: _appendContent(old?.topics ?? const [], page.topics),
+              groupsTotal: page.groupsTotal,
+              topicsTotal: page.topicsTotal,
+            );
+            _groupsStart = start + _searchPageSize;
+            final total = page.groupsTotal > page.topicsTotal
+                ? page.groupsTotal
+                : page.topicsTotal;
+            final returnedCount = page.groups.length > page.topics.length
+                ? page.groups.length
+                : page.topics.length;
+            _groupsHasMore = _pageHasMore(
+              total: total,
+              nextStart: _groupsStart,
+              returnedCount: returnedCount,
+            );
+            _groupsLoaded = true;
+            if (!append) _tabLoaded = true;
+          });
+        case 3:
+          final page = await widget.repository.fetchSearchUsers(
+            query,
+            start: start,
+            count: _searchPageSize,
+          );
+          if (!mounted || loadId != _requestId) return;
+          setState(() {
+            _users = append ? _appendUsers(_users, page.users) : page.users;
+            _usersStart = start + _searchPageSize;
+            _usersHasMore = _pageHasMore(
+              total: page.total,
+              nextStart: _usersStart,
+              returnedCount: page.users.length,
+            );
+            _usersLoaded = true;
+            if (!append) _tabLoaded = true;
+          });
+      }
+    } catch (e) {
+      if (mounted && loadId == _requestId) setState(() => _error = '$e');
+    } finally {
+      if (mounted && loadId == _requestId) {
+        setState(() {
+          if (append) {
+            _loadingMore = false;
+          } else {
+            _loading = false;
+          }
+        });
+      }
+    }
+  }
+
+  bool _pageHasMore({
+    required int total,
+    required int nextStart,
+    required int returnedCount,
+  }) {
+    if (returnedCount == 0) return false;
+    return total > 0 ? nextStart < total : returnedCount >= _searchPageSize;
+  }
+
+  List<SearchContentItem> _appendContent(
+    List<SearchContentItem> current,
+    List<SearchContentItem> next,
+  ) {
+    final seen = current
+        .where((item) => item.id.isNotEmpty)
+        .map((item) => '${item.targetType}|${item.id}')
+        .toSet();
+    return [
+      ...current,
+      ...next.where((item) =>
+          item.id.isEmpty || seen.add('${item.targetType}|${item.id}')),
+    ];
+  }
+
+  List<SearchGroup> _appendGroups(
+    List<SearchGroup> current,
+    List<SearchGroup> next,
+  ) {
+    final seen =
+        current.map((group) => group.id).where((id) => id.isNotEmpty).toSet();
+    return [
+      ...current,
+      ...next.where((group) => group.id.isEmpty || seen.add(group.id)),
+    ];
+  }
+
+  List<SearchUser> _appendUsers(
+    List<SearchUser> current,
+    List<SearchUser> next,
+  ) {
+    final seen =
+        current.map((user) => user.id).where((id) => id.isNotEmpty).toSet();
+    return [
+      ...current,
+      ...next.where((user) => user.id.isEmpty || seen.add(user.id)),
+    ];
   }
 
   Future<void> _loadSubjectsPage({bool append = false, int? requestId}) async {
@@ -290,12 +473,12 @@ class _SearchPageState extends State<SearchPage>
       };
 
   Future<void> _retryCurrentTab() async {
-    final result = _subjectsResult;
-    if (_tab == 0 &&
-        _subjects.isNotEmpty &&
-        result != null &&
-        _subjects.length < result.total) {
-      await _loadSubjectsPage(append: true);
+    if (_hasCurrentTabResults && _hasMoreForTab(_tab)) {
+      if (_tab == 0) {
+        await _loadSubjectsPage(append: true);
+      } else {
+        await _loadSearchPage(_tab, append: true);
+      }
     } else {
       await _loadTab(_tab);
     }
@@ -318,6 +501,98 @@ class _SearchPageState extends State<SearchPage>
       MaterialPageRoute(
         builder: (_) => SubjectPage(
             repository: widget.repository, type: subject.type, id: subject.id),
+      ),
+    );
+  }
+
+  bool _canOpenContent(SearchContentItem item) {
+    if (item.id.trim().isEmpty) return false;
+    return const {
+      'topic',
+      'group_topic',
+      'group',
+      'user',
+      'movie',
+      'tv',
+      'book',
+      'music',
+    }.contains(item.targetType.trim().toLowerCase());
+  }
+
+  void _openContent(SearchContentItem item) {
+    if (!_canOpenContent(item)) return;
+    final id = item.id.trim();
+    switch (item.targetType.trim().toLowerCase()) {
+      case 'topic':
+      case 'group_topic':
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => TopicDetailPage(
+              repository: widget.repository,
+              topicId: id,
+            ),
+          ),
+        );
+        return;
+      case 'group':
+        _openGroup(id, item.title);
+        return;
+      case 'user':
+        _openUser(id, item.title);
+        return;
+      case 'movie':
+      case 'tv':
+      case 'book':
+      case 'music':
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            builder: (_) => SubjectPage(
+              repository: widget.repository,
+              type: item.targetType.trim().toLowerCase(),
+              id: id,
+            ),
+          ),
+        );
+        return;
+    }
+  }
+
+  void _openGroup(String id, String name) {
+    if (id.trim().isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => GroupTopicsPage(
+          repository: widget.repository,
+          groupId: id,
+          groupName: name,
+        ),
+      ),
+    );
+  }
+
+  void _openTopic(SearchContentItem topic) {
+    if (topic.id.trim().isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => TopicDetailPage(
+          repository: widget.repository,
+          topicId: topic.id.trim(),
+        ),
+      ),
+    );
+  }
+
+  void _openUser(String id, String name) {
+    if (id.trim().isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => Scaffold(
+          appBar: AppBar(title: Text(name)),
+          body: UserPage(
+            repository: widget.repository,
+            initialUserId: id.trim(),
+          ),
+        ),
       ),
     );
   }
@@ -625,16 +900,30 @@ class _SearchPageState extends State<SearchPage>
                   _contents.isEmpty
                       ? const EmptyState(message: '没有找到帖子内容')
                       : ListView.builder(
-                          itemCount: _contents.length,
-                          itemBuilder: (_, i) => ListTile(
-                            title: Text(_contents[i].title,
-                                maxLines: 2, overflow: TextOverflow.ellipsis),
-                            subtitle: _contents[i].subtitle.isEmpty
-                                ? null
-                                : Text(_contents[i].subtitle,
-                                    maxLines: 1,
-                                    overflow: TextOverflow.ellipsis),
-                          ),
+                          controller: _scrollController,
+                          itemCount: _contents.length + (_loadingMore ? 1 : 0),
+                          itemBuilder: (_, i) {
+                            if (i >= _contents.length) {
+                              return const Padding(
+                                padding: EdgeInsets.all(16),
+                                child:
+                                    Center(child: CircularProgressIndicator()),
+                              );
+                            }
+                            final item = _contents[i];
+                            return ListTile(
+                              title: Text(item.title,
+                                  maxLines: 2, overflow: TextOverflow.ellipsis),
+                              subtitle: item.subtitle.isEmpty
+                                  ? null
+                                  : Text(item.subtitle,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis),
+                              onTap: _canOpenContent(item)
+                                  ? () => _openContent(item)
+                                  : null,
+                            );
+                          },
                         ),
                   hasResults: _contents.isNotEmpty,
                 ),
@@ -644,6 +933,7 @@ class _SearchPageState extends State<SearchPage>
                               _groupsResult!.topics.isEmpty)
                       ? const EmptyState(message: '没有找到小组或话题')
                       : ListView(
+                          controller: _scrollController,
                           children: [
                             if (_groupsResult!.groups.isNotEmpty)
                               const Padding(
@@ -661,17 +951,9 @@ class _SearchPageState extends State<SearchPage>
                                             doubanImageProvider(group.avatar!)),
                                 title: Text(group.name),
                                 subtitle: Text('${group.memberCount} 成员'),
-                                onTap: () {
-                                  Navigator.of(context).push(
-                                    MaterialPageRoute(
-                                      builder: (_) => GroupTopicsPage(
-                                        repository: widget.repository,
-                                        groupId: group.id,
-                                        groupName: group.name,
-                                      ),
-                                    ),
-                                  );
-                                },
+                                onTap: group.id.trim().isEmpty
+                                    ? null
+                                    : () => _openGroup(group.id, group.name),
                               ),
                             if (_groupsResult!.topics.isNotEmpty)
                               const Padding(
@@ -690,6 +972,15 @@ class _SearchPageState extends State<SearchPage>
                                     : Text(topic.subtitle,
                                         maxLines: 1,
                                         overflow: TextOverflow.ellipsis),
+                                onTap: topic.id.trim().isEmpty
+                                    ? null
+                                    : () => _openTopic(topic),
+                              ),
+                            if (_loadingMore)
+                              const Padding(
+                                padding: EdgeInsets.all(16),
+                                child:
+                                    Center(child: CircularProgressIndicator()),
                               ),
                           ],
                         ),
@@ -699,32 +990,34 @@ class _SearchPageState extends State<SearchPage>
                   _users.isEmpty
                       ? const EmptyState(message: '没有找到用户')
                       : ListView.builder(
-                          itemCount: _users.length,
-                          itemBuilder: (_, i) => ListTile(
-                            leading: _users[i].avatar == null
-                                ? null
-                                : CircleAvatar(
-                                    backgroundImage:
-                                        doubanImageProvider(_users[i].avatar!)),
-                            title: Text(_users[i].name),
-                            subtitle: _users[i].abstractText.isEmpty
-                                ? null
-                                : Text(_users[i].abstractText,
-                                    maxLines: 2,
-                                    overflow: TextOverflow.ellipsis),
-                            onTap: () {
-                              Navigator.of(context).push(
-                                MaterialPageRoute(
-                                  builder: (_) => Scaffold(
-                                    appBar: AppBar(title: Text(_users[i].name)),
-                                    body: UserPage(
-                                        repository: widget.repository,
-                                        initialUserId: _users[i].id),
-                                  ),
-                                ),
+                          controller: _scrollController,
+                          itemCount: _users.length + (_loadingMore ? 1 : 0),
+                          itemBuilder: (_, i) {
+                            if (i >= _users.length) {
+                              return const Padding(
+                                padding: EdgeInsets.all(16),
+                                child:
+                                    Center(child: CircularProgressIndicator()),
                               );
-                            },
-                          ),
+                            }
+                            final user = _users[i];
+                            return ListTile(
+                              leading: user.avatar == null
+                                  ? null
+                                  : CircleAvatar(
+                                      backgroundImage:
+                                          doubanImageProvider(user.avatar!)),
+                              title: Text(user.name),
+                              subtitle: user.abstractText.isEmpty
+                                  ? null
+                                  : Text(user.abstractText,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis),
+                              onTap: user.id.trim().isEmpty
+                                  ? null
+                                  : () => _openUser(user.id, user.name),
+                            );
+                          },
                         ),
                   hasResults: _users.isNotEmpty,
                 ),

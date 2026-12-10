@@ -672,32 +672,42 @@ class RealDoubanRepository implements DoubanRepository {
   }
 
   @override
-  Future<List<SearchContentItem>> fetchSearchContent(
+  Future<SearchContentResult> fetchSearchContent(
     String query, {
     int start = 0,
     int count = 20,
   }) async {
     // Frodo /search/content_tab (guest 200, 2026-10-31):
     // contents: {items: [{layout, target: {title|name, card_subtitle, id}}]}.
-    // Content items have no douya detail page yet, so the UI shows
-    // them read-only instead of navigating.
     final data = await _client.signedGet(
       '/api/v2/search/content_tab',
       {'q': query, 'start': start, 'count': count},
     );
+    return parseSearchContent(data);
+  }
+
+  static SearchContentResult parseSearchContent(Map<String, dynamic> data) {
     final contents = data['contents'];
-    if (contents is! Map<String, dynamic>) return const [];
+    if (contents is! Map<String, dynamic>) return const SearchContentResult();
     final items = contents['items'];
-    if (items is! List) return const [];
-    return items.whereType<Map<String, dynamic>>().map((item) {
+    if (items is! List) return const SearchContentResult();
+    final parsedItems = items.whereType<Map<String, dynamic>>().map((item) {
       final target = item['target'];
       final t = target is Map<String, dynamic> ? target : item;
+      final targetId = item['target_id'] ?? t['id'] ?? '';
       return SearchContentItem(
-        id: '${t['id'] ?? ''}',
+        id: '$targetId',
         title: (t['title'] as String?) ?? (t['name'] as String?) ?? '',
         subtitle: (t['card_subtitle'] as String?) ?? '',
+        targetType: (item['target_type'] as String?) ??
+            (t['target_type'] as String?) ??
+            '',
       );
     }).where((item) => item.title.isNotEmpty).toList();
+    return SearchContentResult(
+      items: parsedItems,
+      total: _asInt(contents['total'] ?? data['total']),
+    );
   }
 
   @override
@@ -713,6 +723,10 @@ class RealDoubanRepository implements DoubanRepository {
       '/api/v2/search/group_tab',
       {'q': query, 'start': start, 'count': count},
     );
+    return parseSearchGroups(data);
+  }
+
+  static SearchGroupResult parseSearchGroups(Map<String, dynamic> data) {
     final groupsRaw = data['groups'];
     final topicsRaw = data['topics'];
     final groups = <SearchGroup>[];
@@ -720,15 +734,9 @@ class RealDoubanRepository implements DoubanRepository {
       for (final item in (groupsRaw['items'] as List).whereType<Map<String, dynamic>>()) {
         final target = item['target'];
         final t = target is Map<String, dynamic> ? target : item;
-        final id = '${t['id'] ?? ''}';
+        final id = '${item['target_id'] ?? t['id'] ?? ''}';
         if (id.isEmpty) continue;
-        groups.add(SearchGroup(
-          id: id,
-          name: (t['name'] as String?) ?? '',
-          avatar: t['avatar'] as String?,
-          memberCount: _asInt(t['member_count']),
-          description: (t['desc_abstract'] as String?) ?? '',
-        ));
+        groups.add(SearchGroup.fromJson({...t, 'id': id}));
       }
     }
     final topics = <SearchContentItem>[];
@@ -739,17 +747,29 @@ class RealDoubanRepository implements DoubanRepository {
         final title = (t['abstract'] as String?) ?? '';
         if (title.isEmpty) continue;
         topics.add(SearchContentItem(
-          id: '${t['id'] ?? ''}',
+          id: '${item['target_id'] ?? t['id'] ?? ''}',
           title: title,
           subtitle: (t['card_subtitle'] as String?) ?? '',
+          targetType: (item['target_type'] as String?) ??
+              (t['target_type'] as String?) ??
+              'topic',
         ));
       }
     }
-    return SearchGroupResult(groups: groups, topics: topics);
+    return SearchGroupResult(
+      groups: groups,
+      topics: topics,
+      groupsTotal: groupsRaw is Map<String, dynamic>
+          ? _asInt(groupsRaw['total'])
+          : 0,
+      topicsTotal: topicsRaw is Map<String, dynamic>
+          ? _asInt(topicsRaw['total'])
+          : 0,
+    );
   }
 
   @override
-  Future<List<SearchUser>> fetchSearchUsers(
+  Future<SearchUserResult> fetchSearchUsers(
     String query, {
     int start = 0,
     int count = 20,
@@ -760,8 +780,12 @@ class RealDoubanRepository implements DoubanRepository {
       '/api/v2/search/user',
       {'q': query, 'start': start, 'count': count},
     );
+    return parseSearchUsers(data);
+  }
+
+  static SearchUserResult parseSearchUsers(Map<String, dynamic> data) {
     final items = data['items'];
-    if (items is! List) return const [];
+    if (items is! List) return const SearchUserResult();
     final users = <SearchUser>[];
     for (final item in items.whereType<Map<String, dynamic>>()) {
       final target = item['target'];
@@ -775,7 +799,7 @@ class RealDoubanRepository implements DoubanRepository {
         abstractText: (t['abstract'] as String?) ?? '',
       ));
     }
-    return users;
+    return SearchUserResult(users: users, total: _asInt(data['total']));
   }
 
   @override

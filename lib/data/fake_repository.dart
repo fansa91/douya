@@ -168,9 +168,12 @@ Future<List<LandingGroup>> fetchLanding(String type) async {
 }
 
 @override
-Future<List<SearchContentItem>> fetchSearchContent(String query, {int start = 0, int count = 20}) async {
-if (query.isEmpty) return const [];
-return const [SearchContentItem(id: '1', title: '示例话题', subtitle: '离线示例，真实数据走 Frodo /search/content_tab')];
+Future<SearchContentResult> fetchSearchContent(String query, {int start = 0, int count = 20}) async {
+if (query.isEmpty) return const SearchContentResult();
+return const SearchContentResult(
+  items: [SearchContentItem(id: '1', title: '示例话题', subtitle: '离线示例，真实数据走 Frodo /search/content_tab')],
+  total: 1,
+);
 }
 
 @override
@@ -179,13 +182,18 @@ if (query.isEmpty) return const SearchGroupResult();
 return const SearchGroupResult(
 groups: [SearchGroup(id: '48007', name: '肖申克的救赎', memberCount: 1494, description: '希望是美好的')],
 topics: [SearchContentItem(id: '504122375', title: '示例话题', subtitle: '离线示例')],
+groupsTotal: 1,
+topicsTotal: 1,
 );
 }
 
 @override
-Future<List<SearchUser>> fetchSearchUsers(String query, {int start = 0, int count = 20}) async {
-if (query.isEmpty) return const [];
-return const [SearchUser(id: '2870956', name: 'River', abstractText: '离线示例用户')];
+Future<SearchUserResult> fetchSearchUsers(String query, {int start = 0, int count = 20}) async {
+if (query.isEmpty) return const SearchUserResult();
+return const SearchUserResult(
+  users: [SearchUser(id: '2870956', name: 'River', abstractText: '离线示例用户')],
+  total: 1,
+);
 }
 
 @override

@@ -488,6 +488,7 @@ class _BrowsePageState extends State<BrowsePage> {
     final footer = LoadMoreFooter(
       countText: _total > 0 ? '已加载 ${_items.length} / $_total' : null,
       failed: _loadMoreFailed,
+      loading: _loadingMore,
       canLoadMore: () => !_loadingMore && hasMore,
       onLoadMore: _loadMore,
     );

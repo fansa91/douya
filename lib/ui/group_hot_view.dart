@@ -211,45 +211,54 @@ class _GroupHotViewState extends State<GroupHotView> {
       );
     }
     if (_recommended.isEmpty) return const EmptyState(message: '暂无更多小组');
-    return Column(
-      children: [
-        Expanded(
-          child: _groupGrid(
-            itemCount: _recommended.length,
-            itemBuilder: (_, i) {
-              final group = _recommended[i].group;
-              return _groupCard(
-                avatar: group.avatar,
-                name: group.name,
-                subtitle: '${group.memberCount} 个成员',
-                onTap: () => widget.onOpenGroup(group.id, group.name),
-              );
-            },
-          ),
-        ),
-        _discoverFooter(),
-      ],
-    );
+    return _discoverGrid();
   }
 
-  Widget _discoverFooter() {
-    final hasMore = !_discoverExhausted && _recommended.length < _recommendedTotal;
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text('已加载 ${_recommended.length} / $_recommendedTotal', style: Theme.of(context).textTheme.bodySmall),
-          const SizedBox(height: 8),
-          if (_discoverLoadingMore)
-            const CircularProgressIndicator()
-          else if (_discoverMoreFailed)
-            FilledButton(onPressed: _loadMoreDiscover, child: const Text('加载失败，重试'))
-          else if (hasMore)
-            FilledButton(onPressed: _loadMoreDiscover, child: const Text('加载更多'))
-          else
-            const Text('已全部加载'),
-        ],
+  Widget _discoverGrid() {
+    return CenteredWidth(
+      maxWidth: Breakpoints.gridMaxWidth,
+      child: LayoutBuilder(
+        builder: (context, constraints) {
+          final columns = ((constraints.maxWidth - 32) / 300).floor().clamp(1, 4);
+          return CustomScrollView(
+            slivers: [
+              SliverPadding(
+                padding: const EdgeInsets.all(16),
+                sliver: SliverGrid.builder(
+                  gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+                    crossAxisCount: columns,
+                    mainAxisSpacing: 12,
+                    crossAxisSpacing: 12,
+                    childAspectRatio: 2.3,
+                  ),
+                  itemCount: _recommended.length,
+                  itemBuilder: (_, i) {
+                    final group = _recommended[i].group;
+                    return _groupCard(
+                      avatar: group.avatar,
+                      name: group.name,
+                      subtitle: '${group.memberCount} 个成员',
+                      onTap: () => widget.onOpenGroup(group.id, group.name),
+                    );
+                  },
+                ),
+              ),
+              SliverList.builder(
+                itemCount: 1,
+                itemBuilder: (_, __) => LoadMoreFooter(
+                  countText: '已加载 ${_recommended.length} / $_recommendedTotal',
+                  failed: _discoverMoreFailed,
+                  loading: _discoverLoadingMore,
+                  canLoadMore: () =>
+                      !_discoverLoadingMore &&
+                      !_discoverExhausted &&
+                      _recommended.length < _recommendedTotal,
+                  onLoadMore: _loadMoreDiscover,
+                ),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

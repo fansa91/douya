@@ -46,24 +46,40 @@ class _CelebrityPhotosPageState extends State<CelebrityPhotosPage> {
 
   Future<void> _loadFirst() async {
     try {
-      final result = await widget.repository.fetchCelebrityPhotos(widget.id, count: 20);
+      final result =
+          await widget.repository.fetchCelebrityPhotos(widget.id, count: 20);
       if (!mounted) return;
       setState(() {
         _photos = result.photos;
         _total = result.total;
         _loading = false;
+        _failed = false;
       });
     } catch (e) {
       debugPrint('$e');
-      if (mounted) setState(() => _failed = true);
+      if (mounted) {
+        setState(() {
+          _loading = false;
+          _failed = true;
+        });
+      }
     }
+  }
+
+  void _retryFirst() {
+    setState(() {
+      _loading = true;
+      _failed = false;
+    });
+    _loadFirst();
   }
 
   Future<void> _loadMore() async {
     if (_loadingMore) return;
     setState(() => _loadingMore = true);
     try {
-      final result = await widget.repository.fetchCelebrityPhotos(widget.id, start: _photos.length, count: 20);
+      final result = await widget.repository
+          .fetchCelebrityPhotos(widget.id, start: _photos.length, count: 20);
       if (!mounted) return;
       final seen = _photos.map((p) => p.id).toSet();
       setState(() {
@@ -89,25 +105,7 @@ class _CelebrityPhotosPageState extends State<CelebrityPhotosPage> {
       body: _loading
           ? const LoadingList()
           : _failed
-              ? Center(
-                  child: Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      const Text('加载失败'),
-                      const SizedBox(height: 12),
-                      FilledButton(
-                        onPressed: () {
-                          setState(() {
-                            _loading = true;
-                            _failed = false;
-                          });
-                          _loadFirst();
-                        },
-                        child: const Text('重试'),
-                      ),
-                    ],
-                  ),
-                )
+              ? RetryState(message: '加载失败', onRetry: _retryFirst)
               : _photos.isEmpty
                   ? const EmptyState(message: '暂无剧照')
                   : CustomScrollView(
@@ -115,23 +113,29 @@ class _CelebrityPhotosPageState extends State<CelebrityPhotosPage> {
                         SliverPadding(
                           padding: const EdgeInsets.all(16),
                           sliver: SliverGrid.builder(
-                            gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                            gridDelegate:
+                                const SliverGridDelegateWithFixedCrossAxisCount(
                               crossAxisCount: 3,
                               mainAxisSpacing: 8,
                               crossAxisSpacing: 8,
                               childAspectRatio: 1,
                             ),
                             itemCount: _photos.length,
-                            itemBuilder: (context, i) => _cell(context, _photos[i], i),
+                            itemBuilder: (context, i) =>
+                                _cell(context, _photos[i], i),
                           ),
                         ),
                         SliverToBoxAdapter(
                           child: LoadMoreFooter(
                             key: const ValueKey('celebrity-photos-footer'),
-                            canLoadMore: () => !_loadingMore && _photos.length < _total,
+                            loading: _loadingMore,
+                            canLoadMore: () =>
+                                !_loadingMore && _photos.length < _total,
                             onLoadMore: _loadMore,
                             failed: _loadMoreFailed,
-                            countText: _total > 0 ? '已加载 ${_photos.length} / $_total' : null,
+                            countText: _total > 0
+                                ? '已加载 ${_photos.length} / $_total'
+                                : null,
                           ),
                         ),
                       ],
@@ -169,7 +173,8 @@ class _CelebrityPhotosPageState extends State<CelebrityPhotosPage> {
                   imageUrl: url,
                   httpHeaders: doubanImageHeaders,
                   fit: BoxFit.contain,
-                  errorWidget: (context, url, error) => const Icon(Icons.image_outlined),
+                  errorWidget: (context, url, error) =>
+                      const Icon(Icons.image_outlined),
                 ),
               ),
       ),

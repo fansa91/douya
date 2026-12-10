@@ -394,6 +394,7 @@ class _BoardDetailPageState extends State<BoardDetailPage> {
         : LoadMoreFooter(
             countText: '已加载 ${_items.length} / $_total',
             failed: _loadMoreFailed,
+            loading: _loadingMore,
             canLoadMore: () => _gotFull && !_loadingMore && !done, // no auto-load before the full list
             onLoadMore: _fetch,
           );

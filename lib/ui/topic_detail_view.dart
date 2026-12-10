@@ -535,12 +535,11 @@ class _TopicDetailViewState extends State<TopicDetailView> with SingleTickerProv
   /// Footer for the reply list: auto-loads the next page when it
   /// appears (LoadMoreFooter), shows the loaded/total count, and
   /// offers a retry after a failure instead of a SnackBar. The key
-  /// keeps the footer's state (its auto-page counter) when the list
-  /// grows: without it the footer remounts on every page load and
-  /// its desktop "pause after 3 auto pages" never engages.
+  /// keeps its scroll-position listener stable as the list grows.
   Widget _commentsFooter() {
     return LoadMoreFooter(
       key: const ValueKey('topic-comments-footer'),
+      loading: _loadingMore,
       canLoadMore: () => !_loadingMore && _comments.length < _total,
       onLoadMore: _loadMoreComments,
       failed: _loadMoreFailed,

@@ -901,7 +901,7 @@ void main() {
     expect(find.textContaining('完整榜单'), findsOneWidget);
   });
 
-  testWidgets('footer pauses after 3 auto-pages on desktop', (tester) async {
+  testWidgets('footer keeps auto-loading on desktop', (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -914,17 +914,61 @@ void main() {
     }
     final state =
         tester.state<_FooterHarnessState>(find.byType(_FooterHarness));
-    expect(state.loads, 3);
-    expect(find.text('加载更多'), findsOneWidget);
-    await tester.tap(find.text('加载更多'));
-    for (var i = 0; i < 6; i++) {
-      await tester.pump();
-    }
     expect(state.loads, greaterThan(3));
+    expect(find.text('加载更多'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('footer never pauses on mobile', (tester) async {
+  testWidgets('idle footer shows no spinning progress indicator', (tester) async {
+    var loads = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: LoadMoreFooter(
+            canLoadMore: () => true,
+            onLoadMore: () => loads++,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(loads, 1);
+    expect(find.text('继续滚动以加载更多'), findsOneWidget);
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+  });
+
+  testWidgets('footer waits until scrolling near the end', (tester) async {
+    tester.view.physicalSize = const Size(360, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    var loads = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: CustomScrollView(
+            slivers: [
+              const SliverToBoxAdapter(child: SizedBox(height: 1400)),
+              SliverToBoxAdapter(
+                child: LoadMoreFooter(
+                  canLoadMore: () => loads == 0,
+                  onLoadMore: () => loads++,
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    await tester.pump();
+    expect(loads, 0);
+    await tester.drag(find.byType(CustomScrollView), const Offset(0, -800));
+    await tester.pump();
+    expect(loads, 1);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('footer keeps auto-loading on mobile', (tester) async {
     tester.view.physicalSize = const Size(360, 800);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.resetPhysicalSize);
@@ -1512,11 +1556,8 @@ void main() {
   });
 
   // Item 1: with no popular_comments from the API, the 热门 tab
-  // falls back to the most-liked loaded replies, labelled
-  // 已加载中最赞 with a loaded-only note. On desktop the footer
-  // pauses after 3 auto pages, so a 100-reply topic has 80 loaded
-  // when the tab is opened (on mobile the footer would cascade to
-  // the full list, so the note never shows there).
+  // falls back to the most-liked loaded replies and shows a note that
+  // only the first page is loaded; its footer stays on the 最新 tab.
   testWidgets('topic detail hot tab falls back to most-liked loaded replies',
       (tester) async {
     tester.view.physicalSize = const Size(1440, 900);
@@ -1533,12 +1574,11 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('已加载中最赞'), findsOneWidget);
     // Votes fall with the index (路人1 has 99), so the top of the
-    // loaded ranking is 路人1. The loaded-only note sits at the
-    // bottom of the hot list: scroll the replies column to it.
+    // loaded ranking is 路人1. Scroll the hot list to its loaded-only note.
     expect(find.text('路人1'), findsOneWidget);
     await tester.drag(find.byType(CustomScrollView), const Offset(0, -1200));
     await tester.pumpAndSettle();
-    expect(find.text('仅按已加载的 80 条回应排序，切换到最新加载更多后更新'), findsOneWidget);
+    expect(find.textContaining('仅按已加载的 20 条回应排序'), findsOneWidget);
   });
 
   // Item 1: on mobile the tab row pins once the body has scrolled
@@ -1858,20 +1898,17 @@ void main() {
     expect(find.text('查看全部（12 条）'), findsNothing);
   });
 
-  // Step 3: the group page opens on 发现 with the "更多小组" grid,
-  // and 加载更多 appends the next page (deduped by group id).
-  testWidgets('group page discover tab loads more groups', (tester) async {
+  // Step 3: the group page opens on 发现 with the "更多小组" grid;
+  // its footer automatically fetches the next page when visible.
+  testWidgets('group page discover tab auto-loads groups', (tester) async {
     await _pumpPage(tester, const GroupPage(repository: FakeDoubanRepository()),
         const Size(390, 800));
     expect(find.text('发现'), findsOneWidget);
     expect(find.text('更多小组一'), findsOneWidget);
     expect(find.text('更多小组二'), findsOneWidget);
-    expect(find.text('更多小组三'), findsNothing);
-    expect(find.text('已加载 2 / 3'), findsOneWidget);
-    await tester.tap(find.text('加载更多'));
-    await tester.pumpAndSettle();
     expect(find.text('更多小组三'), findsOneWidget);
     expect(find.text('已加载 3 / 3'), findsOneWidget);
+    expect(find.text('加载更多'), findsNothing);
     expect(find.text('已全部加载'), findsOneWidget);
   });
 
@@ -2348,9 +2385,7 @@ class _AvatarRepository extends FakeDoubanRepository {
       );
 }
 
-/// Task 5: on desktop the footer auto-loads 3 pages, then pauses
-/// with a 加载更多 button; tapping it resets the counter and
-/// auto-loading resumes. On mobile it never pauses.
+/// The footer auto-loads continuously on both desktop and mobile.
 class _FooterHarness extends StatefulWidget {
   const _FooterHarness();
 

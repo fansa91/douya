@@ -542,11 +542,26 @@ class SuggestionResult {
 }
 
 class SearchContentItem {
-  const SearchContentItem({required this.id, required this.title, this.subtitle = ''});
+  const SearchContentItem({
+    required this.id,
+    required this.title,
+    this.subtitle = '',
+    this.targetType = '',
+  });
 
   final String id;
   final String title;
   final String subtitle;
+  /// Explicit target_type from the search card. Empty means the API did
+  /// not identify a destination, so the item should remain read-only.
+  final String targetType;
+}
+
+class SearchContentResult {
+  const SearchContentResult({this.items = const [], this.total = 0});
+
+  final List<SearchContentItem> items;
+  final int total;
 }
 
 class SearchGroup {
@@ -781,10 +796,17 @@ class LandingGroup {
 }
 
 class SearchGroupResult {
-  const SearchGroupResult({this.groups = const [], this.topics = const []});
+  const SearchGroupResult({
+    this.groups = const [],
+    this.topics = const [],
+    this.groupsTotal = 0,
+    this.topicsTotal = 0,
+  });
 
   final List<SearchGroup> groups;
   final List<SearchContentItem> topics;
+  final int groupsTotal;
+  final int topicsTotal;
 }
 
 class SearchUser {
@@ -794,6 +816,13 @@ class SearchUser {
   final String name;
   final String? avatar;
   final String abstractText;
+}
+
+class SearchUserResult {
+  const SearchUserResult({this.users = const [], this.total = 0});
+
+  final List<SearchUser> users;
+  final int total;
 }
 
 class ShortComment {

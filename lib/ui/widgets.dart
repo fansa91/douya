@@ -85,30 +85,22 @@ Future<void> showLinkMenu(
   }
 }
 
-/// Footer for paged lists that loads more automatically: it calls
-/// [onLoadMore] as soon as it is built while [canLoadMore] is true.
-/// Used as the last item of lazy lists (ListView.builder / slivers),
-/// the footer is only built when the user scrolls near the bottom,
-/// so building it IS the scroll signal — no button, no controller.
-/// When the list is too short to scroll, the footer builds
-/// immediately and pages keep loading until the viewport fills or
-/// the list ends. Callers must make [canLoadMore] false while a
-/// load is in flight and make their load stop on an empty page,
-/// or the footer would re-trigger forever.
-///
-/// On desktop, auto-loading pauses after 3 consecutive pages and
-/// shows a 加载更多 button instead (tapping it resets the counter),
-/// so a long list does not keep fetching while the user is only
-/// scrolling past it. Mobile keeps auto-loading without a pause.
-/// The counter resets when this footer is remounted, which coincides
-/// with a list reset: the pages show a full loading state then,
-/// unmounting the footer.
+/// Footer for paged lists that loads more automatically when the user
+/// scrolls near the end. It observes vertical scroll positions above
+/// itself, so it works with lazy lists, direct sliver children, and
+/// nested/shrink-wrapped lists. If all ancestor scroll views fit their
+/// content, it keeps loading until the viewport fills or the list ends.
+/// Callers must make [canLoadMore] false while a load is in flight and
+/// stop on an empty page, or the footer would re-trigger forever.
+/// Desktop and mobile behave the same; a failed request shows a retry
+/// action and waits for the user to tap it.
 class LoadMoreFooter extends StatefulWidget {
-  const LoadMoreFooter({super.key, required this.canLoadMore, required this.onLoadMore, this.countText, this.failed = false});
+  const LoadMoreFooter({super.key, required this.canLoadMore, required this.onLoadMore, this.countText, this.failed = false, this.loading = false});
 
   final bool Function() canLoadMore;
   final VoidCallback onLoadMore;
   final String? countText;
+  final bool loading;
 
   /// The last load-more attempt failed: show a retry button and
   /// stop auto-loading until the user taps it.
@@ -119,36 +111,69 @@ class LoadMoreFooter extends StatefulWidget {
 }
 
 class _LoadMoreFooterState extends State<LoadMoreFooter> {
-  int _autoPages = 0;
-
-  bool get _paused {
-    if (Breakpoints.ofContext(context) == WindowSize.compact) return false;
-    return _autoPages >= 3;
-  }
+  static const _nearEndExtent = 300.0;
+  final Set<ScrollPosition> _scrollPositions = {};
+  bool _checkScheduled = false;
 
   @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoad());
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    for (final position in _scrollPositions) {
+      position.removeListener(_onScroll);
+    }
+    _scrollPositions.clear();
+    context.visitAncestorElements((element) {
+      if (element is StatefulElement && element.state is ScrollableState) {
+        final position = (element.state as ScrollableState).position;
+        _scrollPositions.add(position);
+        position.addListener(_onScroll);
+      }
+      return true;
+    });
+    _scheduleCheck();
   }
 
   @override
   void didUpdateWidget(LoadMoreFooter oldWidget) {
     super.didUpdateWidget(oldWidget);
-    WidgetsBinding.instance.addPostFrameCallback((_) => _maybeLoad());
+    _scheduleCheck();
+  }
+
+  @override
+  void dispose() {
+    for (final position in _scrollPositions) {
+      position.removeListener(_onScroll);
+    }
+    super.dispose();
+  }
+
+  void _onScroll() => _scheduleCheck();
+
+  void _scheduleCheck() {
+    if (_checkScheduled) return;
+    _checkScheduled = true;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _checkScheduled = false;
+      _maybeLoad();
+    });
+  }
+
+  bool get _nearEnd {
+    final verticalPositions = _scrollPositions.where((position) =>
+        position.axisDirection == AxisDirection.down ||
+        position.axisDirection == AxisDirection.up);
+    for (final position in verticalPositions) {
+      if (!position.hasContentDimensions ||
+          position.extentAfter > _nearEndExtent) {
+        return false;
+      }
+    }
+    return true;
   }
 
   void _maybeLoad() {
-    if (!mounted || widget.failed || _paused) return;
-    if (widget.canLoadMore()) {
-      _autoPages++;
-      widget.onLoadMore();
-    }
-  }
-
-  void _loadMoreManually() {
-    setState(() => _autoPages = 0);
-    widget.onLoadMore();
+    if (!mounted || widget.failed || !_nearEnd) return;
+    if (widget.canLoadMore()) widget.onLoadMore();
   }
 
   @override
@@ -165,18 +190,14 @@ class _LoadMoreFooterState extends State<LoadMoreFooter> {
             ],
             if (widget.failed)
               TextButton.icon(
-                onPressed: _loadMoreManually,
+                onPressed: widget.onLoadMore,
                 icon: const Icon(Icons.refresh, size: 18),
                 label: const Text('加载失败，点击重试'),
               )
+            else if (widget.loading)
+              const SizedBox(height: 24, width: 24, child: CircularProgressIndicator(strokeWidth: 2))
             else if (widget.canLoadMore())
-              if (_paused)
-                OutlinedButton(
-                  onPressed: _loadMoreManually,
-                  child: const Text('加载更多'),
-                )
-              else
-                const SizedBox(height: 24, width: 24, child: CircularProgressIndicator(strokeWidth: 2))
+              const Text('继续滚动以加载更多')
             else
               const Text('已全部加载'),
           ],

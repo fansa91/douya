@@ -541,6 +541,7 @@ class _PagedCommentsState extends State<_PagedComments> {
         if (i >= _items.length) {
           return LoadMoreFooter(
             countText: _total > 0 ? '已加载 ${_items.length} / $_total' : null,
+            loading: _loadingMore,
             canLoadMore: () => !_loadingMore && hasMore,
             onLoadMore: _loadMore,
           );
@@ -808,6 +809,7 @@ class _PagedReviewsState extends State<_PagedReviews> {
         if (i >= _items.length) {
           return LoadMoreFooter(
             countText: _total > 0 ? '已加载 ${_items.length} / $_total' : null,
+            loading: _loadingMore,
             canLoadMore: () => !_loadingMore && hasMore,
             onLoadMore: _loadMore,
           );
@@ -898,6 +900,7 @@ class _PagedPhotosState extends State<_PagedPhotos> {
     final hasMore = _total > 0 && _items.length < _total;
     final footer = LoadMoreFooter(
       countText: _total > 0 ? '已加载 ${_items.length} / $_total' : null,
+      loading: _loadingMore,
       canLoadMore: () => !_loadingMore && hasMore,
       onLoadMore: _loadMore,
     );

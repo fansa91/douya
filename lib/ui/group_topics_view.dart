@@ -309,6 +309,7 @@ class _GroupDetailPageState extends State<GroupDetailPage> {
   Widget _loadMoreFooter() {
     return LoadMoreFooter(
       countText: _total > 0 ? '已加载 ${_topics.length} / $_total' : null,
+      loading: _loadingMore,
       canLoadMore: () => !_loadingMore && _total > 0 && _topics.length < _total,
       onLoadMore: _loadMore,
     );

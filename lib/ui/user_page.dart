@@ -495,6 +495,7 @@ class _UserPageState extends State<UserPage> {
                   countText: page.total > 0
                       ? '已加载 ${page.items.length} / ${page.total}'
                       : null,
+                  loading: page.loading,
                   canLoadMore: () =>
                       !page.loading && page.items.length < page.total,
                   onLoadMore: () => _loadInterests(),
@@ -611,6 +612,7 @@ class _UserPageState extends State<UserPage> {
             countText: page.total > 0
                 ? '已加载 ${page.items.length} / ${page.total}'
                 : null,
+            loading: page.loading,
             canLoadMore: () => !page.loading && page.items.length < page.total,
             onLoadMore: () => _loadInterests(),
           );
@@ -647,6 +649,7 @@ class _UserPageState extends State<UserPage> {
                   countText: page.total > 0
                       ? '已加载 ${page.items.length} / ${page.total}'
                       : null,
+                  loading: page.loading,
                   canLoadMore: () =>
                       !page.loading && page.items.length < page.total,
                   onLoadMore: () => _loadInterests(),

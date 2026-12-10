@@ -28,10 +28,18 @@ import 'widgets.dart';
 /// and a poster grid. Works stay in rating order — never grouped
 /// by year, never re-sorted client-side.
 class CelebrityPage extends StatefulWidget {
-  const CelebrityPage({super.key, required this.repository, required this.id});
+  const CelebrityPage(
+      {super.key,
+      required this.repository,
+      required this.id,
+      this.initialRole});
 
   final DoubanRepository repository;
   final String id;
+
+  /// Optional app-side starting filter; not sent to the works endpoint,
+  /// which only has verified start/count pagination.
+  final String? initialRole;
 
   @override
   State<CelebrityPage> createState() => _CelebrityPageState();
@@ -72,6 +80,7 @@ class _CelebrityPageState extends State<CelebrityPage> {
   void initState() {
     super.initState();
     _future = widget.repository.fetchCelebrity(widget.id);
+    _roleFilter = widget.initialRole;
   }
 
   @override
@@ -82,19 +91,33 @@ class _CelebrityPageState extends State<CelebrityPage> {
       _seededId = '';
       _showTitle = false;
       _showAllInfo = false;
-      _roleFilter = null;
+      _roleFilter = widget.initialRole;
+    } else if (oldWidget.initialRole != widget.initialRole) {
+      _roleFilter = widget.initialRole;
+      _maybeLoadMoreForFilter();
     }
+  }
+
+  void _retryDetail() {
+    final next = widget.repository.fetchCelebrity(widget.id);
+    setState(() {
+      _future = next;
+    });
   }
 
   Future<void> _loadMoreWorks() async {
     if (_worksLoadingMore) return;
     setState(() => _worksLoadingMore = true);
     try {
-      final result = await widget.repository.fetchCelebrityWorks(widget.id, start: _works.length, count: 20);
+      final result = await widget.repository
+          .fetchCelebrityWorks(widget.id, start: _works.length, count: 20);
       if (!mounted) return;
       final seen = _works.map((w) => w.subject.id).toSet();
       setState(() {
-        _works = [..._works, ...result.works.where((w) => seen.add(w.subject.id))];
+        _works = [
+          ..._works,
+          ...result.works.where((w) => seen.add(w.subject.id))
+        ];
         if (result.total > 0) _worksTotal = result.total;
         if (result.works.isEmpty) _worksTotal = _works.length;
         _worksLoadMoreFailed = false;
@@ -131,7 +154,9 @@ class _CelebrityPageState extends State<CelebrityPage> {
   List<CelebrityWork> get _filteredWorks {
     final role = _roleFilter;
     if (role == null) return _works;
-    return _works.where((w) => w.roles.any((r) => _baseRole(r) == role)).toList();
+    return _works
+        .where((w) => w.roles.any((r) => _baseRole(r) == role))
+        .toList();
   }
 
   /// Distinct base roles across the loaded works, in first-seen
@@ -144,6 +169,14 @@ class _CelebrityPageState extends State<CelebrityPage> {
         if (base.isNotEmpty && !seen.contains(base)) seen.add(base);
       }
     }
+    // Keep an app-provided initial filter visible even before a page
+    // containing that role has loaded.
+    final selectedRole = _roleFilter;
+    if (selectedRole != null &&
+        selectedRole.isNotEmpty &&
+        !seen.contains(selectedRole)) {
+      seen.add(selectedRole);
+    }
     return seen;
   }
 
@@ -154,7 +187,8 @@ class _CelebrityPageState extends State<CelebrityPage> {
   /// Scroll past the header shows the name in the AppBar. Only
   /// vertical scrolls count (the photo strip scrolls horizontally).
   bool _onScrollNotification(ScrollNotification notification) {
-    if (notification is ScrollUpdateNotification && notification.metrics.axis == Axis.vertical) {
+    if (notification is ScrollUpdateNotification &&
+        notification.metrics.axis == Axis.vertical) {
       final show = notification.metrics.pixels > 120;
       if (show != _showTitle) setState(() => _showTitle = show);
     }
@@ -164,7 +198,9 @@ class _CelebrityPageState extends State<CelebrityPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: Text(_showTitle && _celebrityName.isNotEmpty ? _celebrityName : '影人')),
+      appBar: AppBar(
+          title: Text(
+              _showTitle && _celebrityName.isNotEmpty ? _celebrityName : '影人')),
       body: NotificationListener<ScrollNotification>(
         onNotification: _onScrollNotification,
         child: FutureBuilder<CelebrityDetail>(
@@ -173,7 +209,9 @@ class _CelebrityPageState extends State<CelebrityPage> {
             if (snapshot.connectionState == ConnectionState.waiting) {
               return const LoadingList();
             }
-            if (snapshot.hasError) return EmptyState(message: '加载失败：${snapshot.error}');
+            if (snapshot.hasError) {
+              return RetryState(message: '加载失败', onRetry: _retryDetail);
+            }
             final detail = snapshot.data;
             if (detail == null) return const EmptyState(message: '暂无影人信息');
             if (_seededId != detail.celebrity.id) {
@@ -181,10 +219,11 @@ class _CelebrityPageState extends State<CelebrityPage> {
               _celebrityName = detail.celebrity.name;
               _works = List.of(detail.works);
               _worksTotal = detail.worksTotal;
-              _roleFilter = null;
+              _roleFilter = widget.initialRole;
               _showAllInfo = false;
               _worksLoadingMore = false;
               _worksLoadMoreFailed = false;
+              _maybeLoadMoreForFilter();
             }
             final celebrity = detail.celebrity;
             return LayoutBuilder(
@@ -219,7 +258,10 @@ class _CelebrityPageState extends State<CelebrityPage> {
                 const SizedBox(height: 16),
                 ..._infoRows(context, celebrity, foldLongText: true),
               ],
-              _CelebrityPhotos(repository: widget.repository, id: widget.id, name: celebrity.name),
+              _CelebrityPhotos(
+                  repository: widget.repository,
+                  id: widget.id,
+                  name: celebrity.name),
             ]),
           ),
         ),
@@ -246,7 +288,8 @@ class _CelebrityPageState extends State<CelebrityPage> {
   /// (first 9) with an 全部 entry. The right one holds the works
   /// title, the role filter and a poster grid. The old layout was
   /// a single 720-wide column, so wide screens were mostly empty.
-  Widget _desktopBody(BuildContext context, BoxConstraints constraints, Celebrity celebrity) {
+  Widget _desktopBody(
+      BuildContext context, BoxConstraints constraints, Celebrity celebrity) {
     final capped = constraints.maxWidth.clamp(0.0, Breakpoints.gridMaxWidth);
     final leftWidth = (capped * 0.25).clamp(320.0, 360.0);
     return CenteredWidth(
@@ -264,7 +307,11 @@ class _CelebrityPageState extends State<CelebrityPage> {
                   const SizedBox(height: 16),
                   ..._infoRows(context, celebrity, foldLongText: false),
                 ],
-                _CelebrityPhotos(repository: widget.repository, id: widget.id, name: celebrity.name, grid: true),
+                _CelebrityPhotos(
+                    repository: widget.repository,
+                    id: widget.id,
+                    name: celebrity.name,
+                    grid: true),
               ],
             ),
           ),
@@ -299,16 +346,21 @@ class _CelebrityPageState extends State<CelebrityPage> {
   /// Header: photo avatar, name, English name, short info (at most
   /// two lines on mobile), and "N 人关注" when known. The old text
   /// read "关注 N".
-  Widget _header(BuildContext context, Celebrity celebrity, {required double avatarRadius}) {
+  Widget _header(BuildContext context, Celebrity celebrity,
+      {required double avatarRadius}) {
     final avatarUrl = celebrity.avatar;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         CircleAvatar(
           radius: avatarRadius,
-          backgroundImage: avatarUrl != null ? CachedNetworkImageProvider(avatarUrl, headers: doubanImageHeaders) : null,
+          backgroundImage: avatarUrl != null
+              ? CachedNetworkImageProvider(avatarUrl,
+                  headers: doubanImageHeaders)
+              : null,
           child: avatarUrl == null
-              ? Text(celebrity.name.isEmpty ? '?' : celebrity.name[0], style: TextStyle(fontSize: avatarRadius * 0.8))
+              ? Text(celebrity.name.isEmpty ? '?' : celebrity.name[0],
+                  style: TextStyle(fontSize: avatarRadius * 0.8))
               : null,
         ),
         const SizedBox(width: 16),
@@ -316,12 +368,17 @@ class _CelebrityPageState extends State<CelebrityPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Text(celebrity.name, style: const TextStyle(fontSize: 20, fontWeight: FontWeight.bold)),
-              if (celebrity.latinTitle != null && celebrity.latinTitle!.isNotEmpty) ...[
+              Text(celebrity.name,
+                  style: const TextStyle(
+                      fontSize: 20, fontWeight: FontWeight.bold)),
+              if (celebrity.latinTitle != null &&
+                  celebrity.latinTitle!.isNotEmpty) ...[
                 const SizedBox(height: 4),
-                Text(celebrity.latinTitle!, style: Theme.of(context).textTheme.bodyMedium),
+                Text(celebrity.latinTitle!,
+                    style: Theme.of(context).textTheme.bodyMedium),
               ],
-              if (celebrity.shortInfo != null && celebrity.shortInfo!.isNotEmpty) ...[
+              if (celebrity.shortInfo != null &&
+                  celebrity.shortInfo!.isNotEmpty) ...[
                 const SizedBox(height: 4),
                 Text(
                   celebrity.shortInfo!,
@@ -332,7 +389,8 @@ class _CelebrityPageState extends State<CelebrityPage> {
               ],
               if (celebrity.followedCount > 0) ...[
                 const SizedBox(height: 4),
-                Text('${celebrity.followedCount} 人关注', style: Theme.of(context).textTheme.bodySmall),
+                Text('${celebrity.followedCount} 人关注',
+                    style: Theme.of(context).textTheme.bodySmall),
               ],
             ],
           ),
@@ -345,7 +403,8 @@ class _CelebrityPageState extends State<CelebrityPage> {
   /// birthplace, ...). Mobile shows the first four and folds the
   /// rest behind 更多资料； long values fold to two lines. Desktop
   /// shows everything, unfolded.
-  List<Widget> _infoRows(BuildContext context, Celebrity celebrity, {required bool foldLongText}) {
+  List<Widget> _infoRows(BuildContext context, Celebrity celebrity,
+      {required bool foldLongText}) {
     final rows = celebrity.info;
     final shown = !foldLongText || _showAllInfo ? rows : rows.take(4).toList();
     final hidden = rows.length - shown.length;
@@ -358,7 +417,9 @@ class _CelebrityPageState extends State<CelebrityPage> {
             children: [
               SizedBox(
                 width: 84,
-                child: Text(label, style: Theme.of(context).textTheme.bodyMedium?.copyWith(color: Theme.of(context).colorScheme.onSurfaceVariant)),
+                child: Text(label,
+                    style: Theme.of(context).textTheme.bodyMedium?.copyWith(
+                        color: Theme.of(context).colorScheme.onSurfaceVariant)),
               ),
               Expanded(
                 child: Text(
@@ -451,24 +512,33 @@ class _CelebrityPageState extends State<CelebrityPage> {
           if (i == filtered.length) {
             return LoadMoreFooter(
               key: const ValueKey('celebrity-works-footer'),
-              canLoadMore: () => !_worksLoadingMore && _works.length < _worksTotal,
+              loading: _worksLoadingMore,
+              canLoadMore: () =>
+                  !_worksLoadingMore && _works.length < _worksTotal,
               onLoadMore: _loadMoreWorks,
               failed: _worksLoadMoreFailed,
-              countText: _worksTotal > 0 ? '已加载 ${_works.length} / $_worksTotal' : null,
+              countText: _worksTotal > 0
+                  ? '已加载 ${_works.length} / $_worksTotal'
+                  : null,
             );
           }
           final work = filtered[i];
           final subtitleParts = [
             ...work.roles,
-            if (work.subject.year != null && work.subject.year!.isNotEmpty) work.subject.year!,
+            if (work.subject.year != null && work.subject.year!.isNotEmpty)
+              work.subject.year!,
           ];
           return SubjectRow(
             subject: work.subject,
-            subtitle: subtitleParts.isNotEmpty ? subtitleParts.join(' · ') : null,
+            subtitle:
+                subtitleParts.isNotEmpty ? subtitleParts.join(' · ') : null,
             onTap: () {
               Navigator.of(context).push(
                 MaterialPageRoute(
-                  builder: (_) => SubjectPage(repository: widget.repository, type: work.subject.type, id: work.subject.id),
+                  builder: (_) => SubjectPage(
+                      repository: widget.repository,
+                      type: work.subject.type,
+                      id: work.subject.id),
                 ),
               );
             },
@@ -506,18 +576,29 @@ class _CelebrityPageState extends State<CelebrityPage> {
               itemCount: filtered.length,
               itemBuilder: (context, i) {
                 final work = filtered[i];
-                final baseRoles = work.roles.map(_baseRole).where((r) => r.isNotEmpty).toSet().toList();
+                final baseRoles = work.roles
+                    .map(_baseRole)
+                    .where((r) => r.isNotEmpty)
+                    .toSet()
+                    .toList();
                 final subtitleParts = [
-                  if (work.subject.year != null && work.subject.year!.isNotEmpty) work.subject.year!,
+                  if (work.subject.year != null &&
+                      work.subject.year!.isNotEmpty)
+                    work.subject.year!,
                   ...baseRoles,
                 ];
                 return SubjectPosterCard(
                   subject: work.subject,
-                  subtitle: subtitleParts.isNotEmpty ? subtitleParts.join(' · ') : null,
+                  subtitle: subtitleParts.isNotEmpty
+                      ? subtitleParts.join(' · ')
+                      : null,
                   onTap: () {
                     Navigator.of(context).push(
                       MaterialPageRoute(
-                        builder: (_) => SubjectPage(repository: widget.repository, type: work.subject.type, id: work.subject.id),
+                        builder: (_) => SubjectPage(
+                            repository: widget.repository,
+                            type: work.subject.type,
+                            id: work.subject.id),
                       ),
                     );
                   },
@@ -529,10 +610,13 @@ class _CelebrityPageState extends State<CelebrityPage> {
         SliverToBoxAdapter(
           child: LoadMoreFooter(
             key: const ValueKey('celebrity-works-footer'),
-            canLoadMore: () => !_worksLoadingMore && _works.length < _worksTotal,
+            loading: _worksLoadingMore,
+            canLoadMore: () =>
+                !_worksLoadingMore && _works.length < _worksTotal,
             onLoadMore: _loadMoreWorks,
             failed: _worksLoadMoreFailed,
-            countText: _worksTotal > 0 ? '已加载 ${_works.length} / $_worksTotal' : null,
+            countText:
+                _worksTotal > 0 ? '已加载 ${_works.length} / $_worksTotal' : null,
           ),
         ),
       ],
@@ -551,7 +635,11 @@ class _CelebrityPageState extends State<CelebrityPage> {
 /// fixed 110×150 portrait crop), and the grid contains the photo
 /// instead of cropping it.
 class _CelebrityPhotos extends StatefulWidget {
-  const _CelebrityPhotos({required this.repository, required this.id, required this.name, this.grid = false});
+  const _CelebrityPhotos(
+      {required this.repository,
+      required this.id,
+      required this.name,
+      this.grid = false});
 
   final DoubanRepository repository;
   final String id;
@@ -601,7 +689,10 @@ class _CelebrityPhotosState extends State<_CelebrityPhotos> {
             style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
           ),
           const SizedBox(height: 8),
-          if (widget.grid) _miniGrid(context, photos, total, urls) else _strip(context, photos, total, urls),
+          if (widget.grid)
+            _miniGrid(context, photos, total, urls)
+          else
+            _strip(context, photos, total, urls),
         ]);
       },
     );
@@ -609,12 +700,14 @@ class _CelebrityPhotosState extends State<_CelebrityPhotos> {
 
   /// Mobile strip: at most 8 thumbnails, each sized from the
   /// photo's own aspect ratio (height 150), then the 全部 tile.
-  Widget _strip(BuildContext context, List<CelebrityPhoto> photos, int total, List<String> urls) {
+  Widget _strip(BuildContext context, List<CelebrityPhoto> photos, int total,
+      List<String> urls) {
     final shown = photos.take(8).toList();
     return SizedBox(
       height: 150,
       child: HScrollRow(children: [
-        for (var i = 0; i < shown.length; i++) _photoThumb(context, shown[i], urls, i, height: 150),
+        for (var i = 0; i < shown.length; i++)
+          _photoThumb(context, shown[i], urls, i, height: 150),
         if (total > shown.length)
           SizedBox(
             width: 90,
@@ -632,7 +725,8 @@ class _CelebrityPhotosState extends State<_CelebrityPhotos> {
   /// contained (not cropped), then the 全部 tile when there are
   /// more. A plain GridView, shrink-wrapped inside the left
   /// column's ListView.
-  Widget _miniGrid(BuildContext context, List<CelebrityPhoto> photos, int total, List<String> urls) {
+  Widget _miniGrid(BuildContext context, List<CelebrityPhoto> photos, int total,
+      List<String> urls) {
     final shown = photos.take(9).toList();
     final hasAll = total > shown.length;
     final itemCount = shown.length + (hasAll ? 1 : 0);
@@ -658,7 +752,9 @@ class _CelebrityPhotosState extends State<_CelebrityPhotos> {
     );
   }
 
-  Widget _photoThumb(BuildContext context, CelebrityPhoto photo, List<String> urls, int index, {double height = 150, bool grid = false}) {
+  Widget _photoThumb(
+      BuildContext context, CelebrityPhoto photo, List<String> urls, int index,
+      {double height = 150, bool grid = false}) {
     final url = photo.imageUrl;
     if (url == null) return const SizedBox.shrink();
     final previewIndex = urls.indexOf(url);
@@ -679,11 +775,13 @@ class _CelebrityPhotosState extends State<_CelebrityPhotos> {
             ),
             child: thumb,
           )
-        : SizedBox(width: _stripWidth(photo, height), height: height, child: thumb);
+        : SizedBox(
+            width: _stripWidth(photo, height), height: height, child: thumb);
     return GestureDetector(
       onTap: () => Navigator.of(context).push(
         MaterialPageRoute(
-          builder: (_) => ImagePreviewPage(urls: urls, initialIndex: previewIndex < 0 ? 0 : previewIndex),
+          builder: (_) => ImagePreviewPage(
+              urls: urls, initialIndex: previewIndex < 0 ? 0 : previewIndex),
         ),
       ),
       child: sized,
@@ -695,9 +793,10 @@ class _CelebrityPhotosState extends State<_CelebrityPhotos> {
   /// one, so neither is cropped. Unknown size falls back to the
   /// old 110 width, clamped to 80–240.
   double _stripWidth(CelebrityPhoto photo, double height) {
-    final aspect = photo.width != null && photo.height != null && photo.height! > 0
-        ? photo.width! / photo.height!
-        : 110 / 150;
+    final aspect =
+        photo.width != null && photo.height != null && photo.height! > 0
+            ? photo.width! / photo.height!
+            : 110 / 150;
     return (height * aspect).clamp(80.0, 240.0);
   }
 }

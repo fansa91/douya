@@ -111,9 +111,9 @@ abstract class DoubanRepository {
     int start = 0,
     int count = 20,
   });
-  Future<List<SearchContentItem>> fetchSearchContent(String query, {int start = 0, int count = 20});
+  Future<SearchContentResult> fetchSearchContent(String query, {int start = 0, int count = 20});
   Future<SearchGroupResult> fetchSearchGroups(String query, {int start = 0, int count = 20});
-  Future<List<SearchUser>> fetchSearchUsers(String query, {int start = 0, int count = 20});
+  Future<SearchUserResult> fetchSearchUsers(String query, {int start = 0, int count = 20});
   Future<UserProfile> fetchUser(String id);
 
   /// One page of a user's public interests. The interests endpoint

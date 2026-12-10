@@ -273,6 +273,7 @@ class _FacetedViewState extends State<FacetedView> {
                               final done = _total > 0 && _items.length >= _total;
                               return LoadMoreFooter(
                                 countText: '已加载 ${_items.length} / $_total',
+                                loading: _loadingMore,
                                 canLoadMore: () => !_loadingMore && !done,
                                 onLoadMore: () => _search(reset: false),
                               );

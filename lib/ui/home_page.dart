@@ -268,6 +268,7 @@ class _FeedListState extends State<_FeedList> {
 
   Widget _footer() {
     return LoadMoreFooter(
+      loading: _loadingMore,
       canLoadMore: () => !_loadingMore && _hasMore,
       onLoadMore: _loadMore,
       failed: _loadMoreFailed,
